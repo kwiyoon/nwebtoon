@@ -1,0 +1,5 @@
+# 로컬 개발용: 샘플 데이터(data.sql)를 넣는다
+spring:
+  sql:
+    init:
+      mode: always
