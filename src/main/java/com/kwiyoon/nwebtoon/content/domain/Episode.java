@@ -137,6 +137,9 @@ public class Episode {
               + ": "
               + (newImages == null ? null : newImages.size()));
     }
+    if (newImages.stream().anyMatch(java.util.Objects::isNull)) {
+      throw new IllegalArgumentException("images must not contain null");
+    }
     images.clear();
     for (Image image : newImages) {
       images.add(new EpisodeImage(this, images.size() + 1, image));

@@ -70,4 +70,17 @@ class EpisodeTest {
         .isInstanceOf(IllegalArgumentException.class);
     assertThat(episode.getImages()).hasSize(3);
   }
+
+  @Test
+  @DisplayName("[#3-AC6] 빈 이미지가 섞인 목록으로 교체하면 거부되고 기존 이미지가 그대로 남는다")
+  void nullImageIsRejectedAndExistingKept() {
+    Episode episode = episodeWith(images(3));
+    List<Image> withNull = new java.util.ArrayList<>();
+    withNull.add(null);
+
+    assertThatThrownBy(() -> episode.replaceImages(withNull))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(episode.getImages()).hasSize(3);
+    assertThat(episode.getImages()).extracting(EpisodeImage::getSeq).containsExactly(1, 2, 3);
+  }
 }
