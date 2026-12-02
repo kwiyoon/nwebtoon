@@ -8,7 +8,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class NwebtoonApplication {
 
   public static void main(String[] args) {
-    // Pin JVM default time zone regardless of host settings
+    // 호스트 설정과 관계없이 JVM 기본 시간대를 서울로 고정
     TimeZone.setDefault(TimeZone.getTimeZone("Asia/Seoul"));
     SpringApplication.run(NwebtoonApplication.class, args);
   }

@@ -8,6 +8,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: update
+    # Hibernate가 테이블을 만든 뒤 data.sql을 실행 (local·test 프로필에서만 실행됨)
+    defer-datasource-initialization: true
     properties:
       hibernate:
         jdbc:

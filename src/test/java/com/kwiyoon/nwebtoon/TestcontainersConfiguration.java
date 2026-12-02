@@ -12,6 +12,9 @@ class TestcontainersConfiguration {
   @Bean
   @ServiceConnection
   MySQLContainer mysqlContainer() {
-    return new MySQLContainer(DockerImageName.parse("mysql:8.4"));
+    // docker-compose와 같은 서울 시간대로 띄워 data.sql의 NOW()가 앱 시각과 맞게 한다
+    return new MySQLContainer(DockerImageName.parse("mysql:8.4"))
+        .withEnv("TZ", "Asia/Seoul")
+        .withCommand("--default-time-zone=+09:00");
   }
 }

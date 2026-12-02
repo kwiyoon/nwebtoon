@@ -1,0 +1,148 @@
+package com.kwiyoon.nwebtoon.content.domain;
+
+import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.AttributeOverrides;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+/** 작품의 한 회차. 공개 시각 전에는 어디에도 노출되지 않고, 무료 전환 시각이 지나면 누구나 볼 수 있다. 그 사이에는 가격만큼 쿠키로 구매한 독자만 볼 수 있다. */
+@Entity
+@Table(
+    name = "episodes",
+    uniqueConstraints =
+        @UniqueConstraint(
+            name = "uk_episodes_webtoon_episode_no",
+            columnNames = {"webtoon_id", "episode_no"}))
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class Episode {
+
+  // 회차 하나의 이미지 장수 범위
+  public static final int MIN_IMAGES = 1;
+  public static final int MAX_IMAGES = 200;
+
+  @Id
+  @GeneratedValue(strategy = GenerationType.IDENTITY)
+  private Long id;
+
+  // 같은 패키지(content)라 객체로 연결. 작품 정보가 필요할 때만 읽는다
+  @ManyToOne(fetch = FetchType.LAZY, optional = false)
+  @JoinColumn(name = "webtoon_id", nullable = false)
+  private Webtoon webtoon;
+
+  // 작품 안에서 몇 화인지. 같은 작품에 같은 번호는 하나만 있다
+  @Column(nullable = false)
+  private int episodeNo;
+
+  @Column(nullable = false, length = 100)
+  private String title;
+
+  // 회차 목록에 보이는 대표 이미지
+  @Embedded
+  @AttributeOverrides({
+    @AttributeOverride(
+        name = "url",
+        column = @Column(name = "thumbnail_url", nullable = false, length = 500)),
+    @AttributeOverride(
+        name = "width",
+        column = @Column(name = "thumbnail_width", nullable = false)),
+    @AttributeOverride(
+        name = "height",
+        column = @Column(name = "thumbnail_height", nullable = false))
+  })
+  private Image thumbnail;
+
+  // 이 시각부터 회차가 목록·개수·보기에 노출된다
+  @Column(nullable = false)
+  private LocalDateTime openAt;
+
+  // 이 시각부터 구매 없이 누구나 볼 수 있다. 공개 시각 이후여야 한다
+  @Column(nullable = false)
+  private LocalDateTime freeAt;
+
+  // 무료 전환 전 구매에 필요한 쿠키 수. 0이면 공개 즉시 무료
+  @Column(nullable = false)
+  private int price;
+
+  // 이 회차의 알림을 모든 대상자에게 만든 뒤 기록. 비어 있으면 아직 안 보냄
+  private LocalDateTime notifiedAt;
+
+  // 회차를 이루는 이미지들. 순서(seq) 오름차순. 밖에서는 읽기만 가능
+  @Getter(AccessLevel.NONE)
+  @OneToMany(mappedBy = "episode", cascade = CascadeType.ALL, orphanRemoval = true)
+  @OrderBy("seq ASC")
+  private List<EpisodeImage> images = new ArrayList<>();
+
+  @CreationTimestamp
+  @Column(nullable = false, updatable = false)
+  private LocalDateTime createdAt;
+
+  @UpdateTimestamp
+  @Column(nullable = false)
+  private LocalDateTime updatedAt;
+
+  public Episode(
+      Webtoon webtoon,
+      int episodeNo,
+      String title,
+      Image thumbnail,
+      LocalDateTime openAt,
+      LocalDateTime freeAt,
+      int price,
+      List<Image> images) {
+    this.webtoon = webtoon;
+    this.episodeNo = episodeNo;
+    this.title = title;
+    this.thumbnail = thumbnail;
+    this.openAt = openAt;
+    this.freeAt = freeAt;
+    this.price = price;
+    replaceImages(images);
+  }
+
+  public List<EpisodeImage> getImages() {
+    return Collections.unmodifiableList(images);
+  }
+
+  /** 이미지 목록을 통째로 교체한다. 전달 순서대로 1부터 다시 매기므로 순서가 겹치지 않는다. 이미지를 바꾸는 유일한 방법이다. */
+  public void replaceImages(List<Image> newImages) {
+    // 기존 목록을 지우기 전에 검사해, 잘못된 입력이면 기존 이미지가 그대로 남는다
+    if (newImages == null || newImages.size() < MIN_IMAGES || newImages.size() > MAX_IMAGES) {
+      throw new IllegalArgumentException(
+          "images must be "
+              + MIN_IMAGES
+              + ".."
+              + MAX_IMAGES
+              + ": "
+              + (newImages == null ? null : newImages.size()));
+    }
+    if (newImages.stream().anyMatch(java.util.Objects::isNull)) {
+      throw new IllegalArgumentException("images must not contain null");
+    }
+    images.clear();
+    for (Image image : newImages) {
+      images.add(new EpisodeImage(this, images.size() + 1, image));
+    }
+  }
+}

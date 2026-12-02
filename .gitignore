@@ -17,5 +17,5 @@ out/
 # macOS
 .DS_Store
 
-# Environment
+# 환경 변수
 .env
