@@ -1,5 +1,9 @@
-# 로컬 개발용: 샘플 데이터(data.sql)를 넣는다
+# 로컬 개발용: 켤 때마다 테이블을 새로 만들고 샘플 데이터(data.sql)를 넣는다
+# 남은 데이터와 샘플이 섞이지 않고, 샘플의 공개 시각이 매번 지금 기준으로 맞춰진다
 spring:
+  jpa:
+    hibernate:
+      ddl-auto: create
   sql:
     init:
       mode: always
