@@ -1,5 +1,6 @@
 package com.kwiyoon.nwebtoon;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
@@ -7,6 +8,8 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Entity;
 
 /** 패키지 간 의존 규칙. */
 @AnalyzeClasses(
@@ -33,6 +36,17 @@ class ArchitectureTest {
           .dependOnClassesThat()
           .resideInAnyPackage(ROOT + ".cookie..", ROOT + ".notification..")
           .because("[#3-AC7] content는 cookie·notification을 참조하지 않는다");
+
+  @ArchTest
+  static final ArchRule entitiesResideInDomain =
+      classes()
+          .that()
+          .areAnnotatedWith(Entity.class)
+          .or()
+          .areAnnotatedWith(Embeddable.class)
+          .should()
+          .resideInAPackage(ROOT + ".*.domain..")
+          .because("[#3-AC7] 엔티티는 각 패키지의 domain에만 두어야 다른 패키지의 엔티티 참조 금지 규칙이 빠짐없이 적용된다");
 
   @ArchTest static final ArchRule contentDoesNotUseOtherEntities = noOtherDomain("content");
 
