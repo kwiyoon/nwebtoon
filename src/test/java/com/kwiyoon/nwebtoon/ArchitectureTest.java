@@ -1,0 +1,60 @@
+package com.kwiyoon.nwebtoon;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
+
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.junit.AnalyzeClasses;
+import com.tngtech.archunit.junit.ArchTest;
+import com.tngtech.archunit.lang.ArchRule;
+
+/** 패키지 간 의존 규칙. */
+@AnalyzeClasses(
+    packages = "com.kwiyoon.nwebtoon",
+    importOptions = ImportOption.DoNotIncludeTests.class)
+class ArchitectureTest {
+
+  private static final String ROOT = "com.kwiyoon.nwebtoon";
+
+  @ArchTest
+  static final ArchRule noCyclesBetweenPackages =
+      slices()
+          .matching(ROOT + ".(*)..")
+          .should()
+          .beFreeOfCycles()
+          .because("[#3-AC7] 기능 패키지 사이에 순환 의존이 없어야 한다");
+
+  @ArchTest
+  static final ArchRule contentDoesNotDependOnOthers =
+      noClasses()
+          .that()
+          .resideInAPackage(ROOT + ".content..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAnyPackage(ROOT + ".cookie..", ROOT + ".notification..")
+          .because("[#3-AC7] content는 cookie·notification을 참조하지 않는다");
+
+  @ArchTest static final ArchRule contentDoesNotUseOtherEntities = noOtherDomain("content");
+
+  @ArchTest static final ArchRule cookieDoesNotUseOtherEntities = noOtherDomain("cookie");
+
+  @ArchTest
+  static final ArchRule notificationDoesNotUseOtherEntities = noOtherDomain("notification");
+
+  @ArchTest static final ArchRule commonDoesNotUseOtherEntities = noOtherDomain("common");
+
+  private static ArchRule noOtherDomain(String area) {
+    return noClasses()
+        .that()
+        .resideInAPackage(ROOT + "." + area + "..")
+        .should()
+        .dependOnClassesThat()
+        .resideInAnyPackage(
+            java.util.stream.Stream.of("common", "content", "cookie", "notification")
+                .filter(other -> !other.equals(area))
+                .map(other -> ROOT + "." + other + ".domain..")
+                .toArray(String[]::new))
+        .because("[#3-AC7] 다른 패키지의 엔티티는 직접 참조하지 않고 번호로만 참조한다")
+        .allowEmptyShould(true);
+  }
+}
