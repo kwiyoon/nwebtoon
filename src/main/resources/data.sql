@@ -54,4 +54,4 @@ INSERT IGNORE INTO subscriptions (id, user_id, webtoon_id, created_at) VALUES
 INSERT IGNORE INTO cookie_wallets (user_id, balance, updated_at) VALUES
   (2001, 10, NOW());
 INSERT IGNORE INTO cookie_histories (id, user_id, type, amount, episode_id, idempotency_key, created_at) VALUES
-  (1, 2001, 'CHARGE', 10, NULL, 'sample-charge-0001', NOW());
+  (1, 2001, 'CHARGE', 10, NULL, '00000000-0000-0000-0000-000000000001', NOW());

@@ -93,7 +93,7 @@ class SchemaAndSampleDataTest {
     assertThatThrownBy(() ->
             jdbc.update(
                 "INSERT INTO cookie_histories (user_id, type, amount, idempotency_key,"
-                    + " created_at) VALUES (2001, 'CHARGE', 10, 'sample-charge-0001', NOW())"))
+                    + " created_at) VALUES (2001, 'CHARGE', 10, '00000000-0000-0000-0000-000000000001', NOW())"))
         .isInstanceOf(DuplicateKeyException.class);
   }
 

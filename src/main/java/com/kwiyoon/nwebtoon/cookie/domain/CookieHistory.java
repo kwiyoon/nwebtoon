@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.time.LocalDateTime;
+import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -50,7 +51,7 @@ public class CookieHistory {
   private Long episodeId;
 
   // 충전 기록일 때만 채운다. 재시도로 인한 중복 충전을 막는다
-  @Column(length = 100)
+  @Column(length = 36)
   private String idempotencyKey;
 
   @CreationTimestamp
@@ -66,12 +67,14 @@ public class CookieHistory {
     this.idempotencyKey = idempotencyKey;
   }
 
-  public static CookieHistory charge(Long userId, int amount, String idempotencyKey) {
+  public static CookieHistory charge(Long userId, int amount, UUID idempotencyKey) {
     requirePositive(amount);
-    if (idempotencyKey == null || idempotencyKey.isBlank()) {
+    if (idempotencyKey == null) {
       throw new IllegalArgumentException("idempotencyKey is required for a charge");
     }
-    return new CookieHistory(userId, CookieHistoryType.CHARGE, amount, null, idempotencyKey);
+    // UUID 표준 표기(소문자)로 저장해 같은 키는 항상 같은 문자열이 된다
+    return new CookieHistory(
+        userId, CookieHistoryType.CHARGE, amount, null, idempotencyKey.toString());
   }
 
   public static CookieHistory use(Long userId, int amount, Long episodeId) {
