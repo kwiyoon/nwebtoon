@@ -38,6 +38,10 @@ import org.hibernate.annotations.UpdateTimestamp;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Episode {
 
+  // 회차 하나의 이미지 장수 범위
+  public static final int MIN_IMAGES = 1;
+  public static final int MAX_IMAGES = 200;
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
@@ -105,7 +109,8 @@ public class Episode {
       Image thumbnail,
       LocalDateTime openAt,
       LocalDateTime freeAt,
-      int price) {
+      int price,
+      List<Image> images) {
     this.webtoon = webtoon;
     this.episodeNo = episodeNo;
     this.title = title;
@@ -113,6 +118,7 @@ public class Episode {
     this.openAt = openAt;
     this.freeAt = freeAt;
     this.price = price;
+    replaceImages(images);
   }
 
   public List<EpisodeImage> getImages() {
@@ -121,6 +127,16 @@ public class Episode {
 
   /** 이미지 목록을 통째로 교체한다. 전달 순서대로 1부터 다시 매기므로 순서가 겹치지 않는다. 이미지를 바꾸는 유일한 방법이다. */
   public void replaceImages(List<Image> newImages) {
+    // 기존 목록을 지우기 전에 검사해, 잘못된 입력이면 기존 이미지가 그대로 남는다
+    if (newImages == null || newImages.size() < MIN_IMAGES || newImages.size() > MAX_IMAGES) {
+      throw new IllegalArgumentException(
+          "images must be "
+              + MIN_IMAGES
+              + ".."
+              + MAX_IMAGES
+              + ": "
+              + (newImages == null ? null : newImages.size()));
+    }
     images.clear();
     for (Image image : newImages) {
       images.add(new EpisodeImage(this, images.size() + 1, image));
