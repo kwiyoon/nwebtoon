@@ -20,6 +20,28 @@ services:
     cpus: 1.0
     mem_limit: 1g
 
+  # 개발 전용 DB. 데이터를 디스크에 남기지 않는 휘발성이라 지워져도 된다
+  # 개발할 때만 켠다: docker compose --profile dev up -d mysql-dev
+  mysql-dev:
+    image: mysql:8.4
+    profiles: ["dev"]
+    environment:
+      TZ: Asia/Seoul
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: nwebtoon_dev
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    command: ["--default-time-zone=+09:00"]
+    ports:
+      - "127.0.0.1:${MYSQL_DEV_PORT:-3308}:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   app:
     build: .
     restart: on-failure
