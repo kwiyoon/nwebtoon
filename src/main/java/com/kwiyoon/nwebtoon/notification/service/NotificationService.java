@@ -17,12 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 /** 알림함 조회. */
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class NotificationService {
 
   private final NotificationRepository notificationRepository;
   private final NewEpisodeService newEpisodeService;
 
+  @Transactional(readOnly = true)
   public NotificationPageResponse inbox(Long userId, Long cursor, int size) {
     // 한 건 더 읽어 다음 페이지가 있는지 판단한다
     List<Notification> rows =

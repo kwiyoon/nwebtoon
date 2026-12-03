@@ -26,7 +26,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 작가의 회차 등록·수정. */
 @Service
 @RequiredArgsConstructor
-@Transactional
 public class EpisodeCommandService {
 
   private final WebtoonRepository webtoonRepository;
@@ -34,6 +33,7 @@ public class EpisodeCommandService {
   private final Clock clock;
   private final PlatformTransactionManager transactionManager;
 
+  @Transactional
   public EpisodeDetailResponse register(Long webtoonId, Long userId, EpisodeCreateRequest request) {
     LocalDateTime now = LocalDateTime.now(clock);
     Webtoon webtoon = findOwnWebtoon(webtoonId, userId);
@@ -69,6 +69,7 @@ public class EpisodeCommandService {
     return EpisodeDetailResponse.from(webtoonId, episode);
   }
 
+  @Transactional
   public EpisodeDetailResponse update(
       Long webtoonId, int episodeNo, Long userId, EpisodeUpdateRequest request) {
     // 권한은 잠금 전에 별도 트랜잭션에서 확인한다. 작가가 아니면 잠금을 기다리지 않고 바로 403이고,

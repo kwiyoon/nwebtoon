@@ -13,13 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 /** 관심작품 등록·취소. 이미 그 상태여도 같은 결과를 돌려준다 (멱등). */
 @Service
 @RequiredArgsConstructor
-@Transactional
 public class SubscriptionService {
 
   private final WebtoonRepository webtoonRepository;
   private final SubscriptionRepository subscriptionRepository;
   private final Clock clock;
 
+  @Transactional
   public SubscriptionResponse subscribe(Long webtoonId, Long userId) {
     requireWebtoon(webtoonId);
     subscriptionRepository.insertIgnore(userId, webtoonId, LocalDateTime.now(clock));
@@ -27,6 +27,7 @@ public class SubscriptionService {
         webtoonId, true, subscriptionRepository.countByWebtoonId(webtoonId));
   }
 
+  @Transactional
   public SubscriptionResponse unsubscribe(Long webtoonId, Long userId) {
     requireWebtoon(webtoonId);
     subscriptionRepository.deleteOne(userId, webtoonId);
