@@ -7,6 +7,7 @@ import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,7 +23,12 @@ public class SubscriptionService {
   @Transactional
   public SubscriptionResponse subscribe(Long webtoonId, Long userId) {
     requireWebtoon(webtoonId);
-    subscriptionRepository.insertIgnore(userId, webtoonId, LocalDateTime.now(clock));
+    try {
+      subscriptionRepository.insertIfAbsent(userId, webtoonId, LocalDateTime.now(clock));
+    } catch (DataIntegrityViolationException e) {
+      // 작품은 위에서 확인했으므로 외래 키 위반은 없는 사용자다
+      throw ApiException.notFound("USER_NOT_FOUND", "사용자를 찾을 수 없습니다");
+    }
     return new SubscriptionResponse(
         webtoonId, true, subscriptionRepository.countByWebtoonId(webtoonId));
   }
