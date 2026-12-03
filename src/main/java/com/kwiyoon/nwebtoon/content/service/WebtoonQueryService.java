@@ -16,7 +16,6 @@ import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository;
 import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository.SubscriberCount;
 import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
@@ -45,7 +44,8 @@ public class WebtoonQueryService {
   /** 요일별 작품 목록. 관심 수·최근 공개 시각·작가 이름은 작품 수와 무관하게 한 번씩 모아서 조회한다. */
   public WebtoonListResponse listByWeekday(Weekday weekday, WebtoonSort sort) {
     LocalDateTime now = LocalDateTime.now(clock);
-    LocalDateTime todayStart = LocalDate.now(clock).atStartOfDay();
+    // 같은 "지금"에서 오늘 시작을 계산해, 두 번 읽는 사이 자정이 지나도 기준이 어긋나지 않게 한다
+    LocalDateTime todayStart = now.toLocalDate().atStartOfDay();
 
     List<Webtoon> webtoons = webtoonRepository.findByWeekday(weekday);
     List<Long> ids = webtoons.stream().map(Webtoon::getId).toList();
@@ -97,6 +97,10 @@ public class WebtoonQueryService {
       Long webtoonId, Long userId, int page, int size, EpisodeOrder order) {
     if (page < 1) {
       throw ApiException.badRequest("page는 1 이상이어야 합니다");
+    }
+    // 건너뛸 개수가 정수 범위를 넘으면 조회가 실패하므로 미리 막는다
+    if ((long) (page - 1) * size > Integer.MAX_VALUE) {
+      throw ApiException.badRequest("page가 너무 큽니다");
     }
     LocalDateTime now = LocalDateTime.now(clock);
     Webtoon webtoon = findWebtoon(webtoonId);

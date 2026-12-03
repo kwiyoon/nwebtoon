@@ -180,6 +180,18 @@ class WebtoonQueryApiTest {
     }
 
     @Test
+    @DisplayName("[#4-AC10] 페이지 번호가 너무 커 건너뛸 개수가 정수 범위를 넘으면 500이 아니라 400")
+    void hugePageIsRejected() throws Exception {
+      // 크기 20 기준 건너뛸 개수 상한: (107374183 - 1) * 20 = 2147483640 ≤ Integer.MAX_VALUE
+      mvc.perform(as(2001, "/api/v1/webtoons/101?page=107374183"))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.episodes.items", hasSize(0)));
+      mvc.perform(as(2001, "/api/v1/webtoons/101?page=107374184"))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
     @DisplayName("[#4-AC11] 최신순이 기본이고 1화부터도 된다")
     void order() throws Exception {
       mvc.perform(as(2001, "/api/v1/webtoons/101"))

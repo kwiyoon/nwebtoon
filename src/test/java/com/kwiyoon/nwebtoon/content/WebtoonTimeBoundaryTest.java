@@ -101,6 +101,15 @@ class WebtoonTimeBoundaryTest {
   }
 
   @Test
+  @DisplayName("[#4-AC9] 요청 처리 중 시계를 다시 읽는 사이 자정이 지나도 오늘 업데이트 기준이 어긋나지 않는다")
+  void updatedTodayAcrossMidnight() throws Exception {
+    clock.tickThrough(
+        LocalDateTime.of(2027, 1, 4, 23, 59, 59), LocalDateTime.of(2027, 1, 5, 0, 0, 0));
+    mvc.perform(get("/api/v1/webtoons?weekday=MON").header("X-User-Id", 2001))
+        .andExpect(jsonPath("$.items[0].updatedToday").value(true));
+  }
+
+  @Test
   @DisplayName("[#4-AC9] 오늘 업데이트: 공개 당일이면 true, 자정이 지나 다음 날이면 false")
   void updatedTodayBoundary() throws Exception {
     clock.setTo(OPEN);
