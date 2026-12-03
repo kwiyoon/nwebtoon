@@ -1,0 +1,42 @@
+package com.kwiyoon.nwebtoon.content.service;
+
+import com.kwiyoon.nwebtoon.common.error.ApiException;
+import com.kwiyoon.nwebtoon.content.dto.SubscriptionResponse;
+import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository;
+import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 관심작품 등록·취소. 이미 그 상태여도 같은 결과를 돌려준다 (멱등). */
+@Service
+@RequiredArgsConstructor
+@Transactional
+public class SubscriptionService {
+
+  private final WebtoonRepository webtoonRepository;
+  private final SubscriptionRepository subscriptionRepository;
+  private final Clock clock;
+
+  public SubscriptionResponse subscribe(Long webtoonId, Long userId) {
+    requireWebtoon(webtoonId);
+    subscriptionRepository.insertIgnore(userId, webtoonId, LocalDateTime.now(clock));
+    return new SubscriptionResponse(
+        webtoonId, true, subscriptionRepository.countByWebtoonId(webtoonId));
+  }
+
+  public SubscriptionResponse unsubscribe(Long webtoonId, Long userId) {
+    requireWebtoon(webtoonId);
+    subscriptionRepository.deleteOne(userId, webtoonId);
+    return new SubscriptionResponse(
+        webtoonId, false, subscriptionRepository.countByWebtoonId(webtoonId));
+  }
+
+  private void requireWebtoon(Long webtoonId) {
+    if (!webtoonRepository.existsById(webtoonId)) {
+      throw ApiException.notFound("WEBTOON_NOT_FOUND", "작품을 찾을 수 없습니다");
+    }
+  }
+}

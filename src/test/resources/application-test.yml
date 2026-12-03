@@ -3,3 +3,9 @@ spring:
   sql:
     init:
       mode: always
+
+nwebtoon:
+  notification:
+    scheduler:
+      # 테스트는 발송 로직을 직접 호출한다
+      enabled: false
