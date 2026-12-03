@@ -20,6 +20,14 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
           + " where e.webtoon.id in :webtoonIds and e.openAt <= :now group by e.webtoon.id")
   List<LastOpen> findLastOpenAt(Collection<Long> webtoonIds, LocalDateTime now);
 
+  /** 공개됐지만 아직 알림을 보내지 않은 회차. */
+  @Query(
+      "select e from Episode e join fetch e.webtoon where e.openAt <= :now and e.notifiedAt is null")
+  List<Episode> findOpenedUnnotified(LocalDateTime now);
+
+  @Query("select e from Episode e join fetch e.webtoon where e.id in :ids")
+  List<Episode> findAllWithWebtoon(Collection<Long> ids);
+
   /** 공개된 회차만 페이지로 조회. 정렬은 Pageable로 받는다. */
   Page<Episode> findByWebtoon_IdAndOpenAtLessThanEqual(
       Long webtoonId, LocalDateTime now, Pageable pageable);
