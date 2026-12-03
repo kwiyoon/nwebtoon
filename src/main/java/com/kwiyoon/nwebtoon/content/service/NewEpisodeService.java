@@ -41,7 +41,7 @@ public class NewEpisodeService {
 
   @Transactional
   public void markNotified(Long episodeId, LocalDateTime now) {
-    episodeRepository.findById(episodeId).ifPresent(e -> e.markNotified(now));
+    episodeRepository.markNotified(episodeId, now);
   }
 
   /** 회차 번호(ID)들의 요약을 한 번에. */

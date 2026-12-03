@@ -51,6 +51,7 @@ class NewEpisodeNotificationTest {
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired NewEpisodeNotifier notifier;
+  @Autowired com.kwiyoon.nwebtoon.content.service.NewEpisodeService newEpisodeService;
   @Autowired MutableClock clock;
 
   @BeforeEach
@@ -147,6 +148,23 @@ class NewEpisodeNotificationTest {
   }
 
   @Test
+  @DisplayName("[#6-AC8] 발송 시각 기록은 그 칸만 바꾸고, 작가가 그사이 고친 제목을 덮어쓰지 않는다")
+  void markNotifiedKeepsAuthorEdits() {
+    clock.setTo(OPEN);
+    // 알림 작업이 회차를 읽은 뒤 작가가 제목을 고친 상황
+    jdbc.update("UPDATE episodes SET title = '9화 (수정)' WHERE id = 7001");
+    newEpisodeService.markNotified(7001L, OPEN);
+    newEpisodeService.markNotified(7001L, OPEN.plusMinutes(1));
+    assertThat(jdbc.queryForObject("SELECT title FROM episodes WHERE id = 7001", String.class))
+        .isEqualTo("9화 (수정)");
+    // 이미 기록된 발송 시각은 다시 바뀌지 않는다
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT notified_at FROM episodes WHERE id = 7001", LocalDateTime.class))
+        .isEqualTo(OPEN);
+  }
+
+  @Test
   @DisplayName("[#6-AC11·AC12·AC13] 알림함은 내 알림만 최신순 커서로, 작품 제목·회차 번호·썸네일과 함께")
   void inbox() throws Exception {
     clock.setTo(OPEN);
@@ -187,6 +205,33 @@ class NewEpisodeNotificationTest {
         .andExpect(jsonPath("$.subscriberCount").value(2));
     mvc.perform(get("/api/v1/webtoons/102").header("X-User-Id", 2003))
         .andExpect(jsonPath("$.webtoon.subscribedByMe").value(false));
+  }
+
+  @Test
+  @DisplayName("[#6-AC1] 같은 독자의 관심 등록이 동시에 와도 둘 다 200이고 한 줄만 남는다")
+  void concurrentSubscribe() throws Exception {
+    java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(4);
+    java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      results.add(
+          pool.submit(() -> {
+            start.await();
+            return mvc.perform(post("/api/v1/webtoons/102/subscriptions").header("X-User-Id", 2004))
+                .andReturn()
+                .getResponse()
+                .getStatus();
+          }));
+    }
+    start.countDown();
+    for (var r : results) {
+      assertThat(r.get(20, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(200);
+    }
+    pool.shutdown();
+    assertThat(
+            count("SELECT COUNT(*) FROM subscriptions WHERE user_id = 2004 AND webtoon_id = 102"))
+        .isOne();
   }
 
   @Test

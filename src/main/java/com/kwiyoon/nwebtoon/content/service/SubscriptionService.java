@@ -1,12 +1,12 @@
 package com.kwiyoon.nwebtoon.content.service;
 
 import com.kwiyoon.nwebtoon.common.error.ApiException;
-import com.kwiyoon.nwebtoon.content.domain.Subscription;
 import com.kwiyoon.nwebtoon.content.dto.SubscriptionResponse;
 import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository;
 import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,16 +18,11 @@ public class SubscriptionService {
 
   private final WebtoonRepository webtoonRepository;
   private final SubscriptionRepository subscriptionRepository;
+  private final Clock clock;
 
   public SubscriptionResponse subscribe(Long webtoonId, Long userId) {
     requireWebtoon(webtoonId);
-    if (!subscriptionRepository.existsByUserIdAndWebtoonId(userId, webtoonId)) {
-      try {
-        subscriptionRepository.saveAndFlush(new Subscription(userId, webtoonId));
-      } catch (DataIntegrityViolationException e) {
-        // 같은 독자의 동시 등록: (독자, 작품) 고유 제약이 두 번째를 막는다. 이미 등록된 상태로 본다
-      }
-    }
+    subscriptionRepository.insertIgnore(userId, webtoonId, LocalDateTime.now(clock));
     return new SubscriptionResponse(
         webtoonId, true, subscriptionRepository.countByWebtoonId(webtoonId));
   }

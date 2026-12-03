@@ -21,8 +21,9 @@ public class NewEpisodeNotificationScheduler {
 
   private final NewEpisodeNotifier notifier;
 
-  // 앞 실행이 끝난 뒤 10초 쉬고 다시 돈다 (실행이 겹치지 않게)
-  @Scheduled(fixedDelay = 10_000)
+  // 10초마다 시작한다. 스케줄러 스레드가 하나라 실행이 겹치지 않고, 앞 실행이 10초를 넘기면 끝나자마자 다음 실행이 돈다.
+  // 발송이 길어도 확인 주기가 밀리지 않게 확인과 발송을 나누는 건 이벤트 기반 발송 단계에서 한다
+  @Scheduled(fixedRate = 10_000)
   public void run() {
     try {
       notifier.notifyOpenedEpisodes();

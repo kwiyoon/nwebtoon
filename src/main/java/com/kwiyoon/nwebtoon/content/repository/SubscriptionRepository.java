@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface SubscriptionRepository extends JpaRepository<Subscription, Long> {
@@ -14,6 +15,18 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, Long
   boolean existsByUserIdAndWebtoonId(Long userId, Long webtoonId);
 
   long deleteByUserIdAndWebtoonId(Long userId, Long webtoonId);
+
+  /**
+   * 관심 등록. 이미 (독자, 작품) 줄이 있으면 넣지 않고 넘어간다 (MySQL INSERT IGNORE). 확인과 삽입을 DB가 한 문장으로 처리하므로 같은 독자의 동시
+   * 등록도 오류 없이 한 줄만 남는다. 넣었으면 1, 이미 있었으면 0.
+   */
+  @Modifying
+  @Query(
+      value =
+          "INSERT IGNORE INTO subscriptions (user_id, webtoon_id, created_at)"
+              + " VALUES (:userId, :webtoonId, :now)",
+      nativeQuery = true)
+  int insertIgnore(Long userId, Long webtoonId, java.time.LocalDateTime now);
 
   /** 알림 대상: 공개 시각 이전에 등록한 독자. 독자 번호 순으로 afterUserId 다음부터 limit명. */
   @Query(

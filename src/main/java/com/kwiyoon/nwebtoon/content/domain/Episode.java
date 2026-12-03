@@ -124,11 +124,6 @@ public class Episode {
     replaceImages(images);
   }
 
-  /** 대상자 전원에게 알림을 만든 뒤 기록한다. 기록된 회차는 다시 처리하지 않는다. */
-  public void markNotified(LocalDateTime now) {
-    this.notifiedAt = now;
-  }
-
   /** 공개 시각이 지났는지. 공개 전 회차는 어떤 응답에도 나타나지 않는다. */
   public boolean isOpenAt(LocalDateTime now) {
     return !openAt.isAfter(now);
