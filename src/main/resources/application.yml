@@ -16,6 +16,9 @@ spring:
           time_zone: Asia/Seoul
   jackson:
     time-zone: Asia/Seoul
+    deserialization:
+      # 정수 자리에 소수가 오면 잘라서 받지 않고 거부한다 (예: 가격 -0.5가 0이 되는 것 방지)
+      accept-float-as-int: false
 
 management:
   endpoints:

@@ -14,6 +14,7 @@ import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -67,12 +68,13 @@ public class EpisodeCommandService {
 
   public EpisodeDetailResponse update(
       Long webtoonId, int episodeNo, Long userId, EpisodeUpdateRequest request) {
+    // 회차 쓰기 잠금을 이 트랜잭션의 첫 조회로 잡는다. 잠금 전에 일반 조회를 하면 MySQL이 그 시점 스냅샷을 고정해,
+    // 잠금 뒤에 읽는 이미지 목록이 앞선 수정이 커밋하기 전 것일 수 있다
+    Optional<Episode> locked = episodeRepository.findForUpdate(webtoonId, episodeNo);
     findOwnWebtoon(webtoonId, userId);
-    // 잠금을 잡은 뒤의 최신 상태와 그 뒤에 읽은 "지금"으로 판단한다 (공개 직전 수정·동시 수정 대비)
     Episode episode =
-        episodeRepository
-            .findForUpdate(webtoonId, episodeNo)
-            .orElseThrow(() -> ApiException.notFound("EPISODE_NOT_FOUND", "회차를 찾을 수 없습니다"));
+        locked.orElseThrow(() -> ApiException.notFound("EPISODE_NOT_FOUND", "회차를 찾을 수 없습니다"));
+    // 잠금 뒤에 읽은 "지금"으로 공개 여부를 판단한다
     LocalDateTime now = LocalDateTime.now(clock);
 
     if (request.title() != null) {

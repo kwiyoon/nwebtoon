@@ -6,6 +6,7 @@ import com.kwiyoon.nwebtoon.TestcontainersConfiguration;
 import com.kwiyoon.nwebtoon.content.dto.EpisodeUpdateRequest;
 import com.kwiyoon.nwebtoon.content.dto.ImageRequest;
 import com.kwiyoon.nwebtoon.content.service.EpisodeCommandService;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -83,6 +84,57 @@ class EpisodeConcurrentUpdateTest {
         jdbc.queryForMap("SELECT title, thumbnail_url FROM episodes WHERE id = 1002");
     assertThat(row.get("title")).isEqualTo("동시 제목");
     assertThat(row.get("thumbnail_url")).isEqualTo("https://img/new-thumb.jpg");
+  }
+
+  @Test
+  @DisplayName("[#5-AC7·AC9] 이미지 교체 두 건이 겹쳐도 둘 다 성공하고 나중 교체가 남는다")
+  void concurrentImageReplaces() throws Exception {
+    List<Map<String, Object>> originalImages =
+        jdbc.queryForList(
+            "SELECT seq, url, width, height FROM episode_images WHERE episode_id = 1003");
+    CountDownLatch firstHoldsLock = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> first =
+          pool.submit(() ->
+              tx.executeWithoutResult(s -> {
+                service.update(101L, 3, 9001L, images("a1", "a2"));
+                firstHoldsLock.countDown();
+                sleep(1500);
+              }));
+      firstHoldsLock.await(10, TimeUnit.SECONDS);
+      Future<?> second =
+          pool.submit(() -> service.update(101L, 3, 9001L, images("b1", "b2", "b3")));
+      first.get(20, TimeUnit.SECONDS);
+      second.get(20, TimeUnit.SECONDS);
+
+      assertThat(
+              jdbc.queryForList(
+                  "SELECT url FROM episode_images WHERE episode_id = 1003 ORDER BY seq",
+                  String.class))
+          .containsExactly("b1", "b2", "b3");
+    } finally {
+      pool.shutdown();
+      jdbc.update("DELETE FROM episode_images WHERE episode_id = 1003");
+      for (Map<String, Object> row : originalImages) {
+        jdbc.update(
+            "INSERT INTO episode_images (episode_id, seq, url, width, height) VALUES (1003, ?, ?, ?, ?)",
+            row.get("seq"),
+            row.get("url"),
+            row.get("width"),
+            row.get("height"));
+      }
+    }
+  }
+
+  private static EpisodeUpdateRequest images(String... urls) {
+    return new EpisodeUpdateRequest(
+        null,
+        null,
+        java.util.Arrays.stream(urls).map(u -> new ImageRequest(u, 1, 1)).toList(),
+        null,
+        null,
+        null);
   }
 
   private static void sleep(long millis) {

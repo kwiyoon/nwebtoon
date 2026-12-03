@@ -200,6 +200,27 @@ class EpisodeCommandApiTest {
   }
 
   @Test
+  @DisplayName("[#5-AC8] 공개 1분 전부터는 공개 시각을 바꿀 수 없다 (수정 중 공개된 회차가 다시 숨겨지는 것 방지)")
+  void rescheduleBlockedRightBeforeOpen() throws Exception {
+    jdbc.update(
+        "UPDATE episodes SET open_at = ?, free_at = ? WHERE id = 1005",
+        java.time.LocalDateTime.now().plusSeconds(30),
+        java.time.LocalDateTime.now().plusDays(7));
+    update(9001, 5, "{\"openAt\":\"%s\"}".formatted(at(2))).andExpect(status().isBadRequest());
+    update(9001, 5, "{\"title\":\"제목은 바꿀 수 있음\"}").andExpect(status().isOk());
+  }
+
+  @Test
+  @DisplayName("[#5-AC5·AC12] 가격에 소수를 보내면 잘라서 받지 않고 400")
+  void fractionalPriceRejected() throws Exception {
+    register(
+            9001,
+            createBody(6, images(1), at(1), at(8), 0).replace("\"price\":0", "\"price\":-0.5"))
+        .andExpect(status().isBadRequest());
+    update(9001, 5, "{\"price\":0.9}").andExpect(status().isBadRequest());
+  }
+
+  @Test
   @DisplayName("[#5-AC10] 수정 결과는 다음 조회부터 회차 보기·작품 상세에 반영된다")
   void updateIsVisible() throws Exception {
     update(

@@ -42,6 +42,9 @@ public class Episode {
   public static final int MIN_IMAGES = 1;
   public static final int MAX_IMAGES = 200;
 
+  /** 일정 변경이 막히는 공개 직전 구간. */
+  public static final java.time.Duration RESCHEDULE_CUTOFF = java.time.Duration.ofMinutes(1);
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
@@ -196,10 +199,13 @@ public class Episode {
     this.thumbnail = thumbnail;
   }
 
-  /** 공개 전 회차만 공개 시각·무료 전환 시각·가격을 바꿀 수 있다. 공개된 회차는 금지. */
+  /**
+   * 공개 1분 전까지만 공개 시각·무료 전환 시각·가격을 바꿀 수 있다. 공개된 회차와 공개가 임박한 회차는 금지. 수정이 커밋되기 전에 원래 공개 시각이 지나 독자에게 보인
+   * 회차가, 커밋 후 다시 숨겨지는 일을 막는다.
+   */
   public void reschedule(LocalDateTime openAt, LocalDateTime freeAt, int price, LocalDateTime now) {
-    if (isOpenAt(now)) {
-      throw new IllegalArgumentException("공개된 회차의 공개 시각·무료 전환 시각·가격은 바꿀 수 없습니다");
+    if (!this.openAt.isAfter(now.plus(RESCHEDULE_CUTOFF))) {
+      throw new IllegalArgumentException("공개됐거나 공개 1분 전인 회차의 공개 시각·무료 전환 시각·가격은 바꿀 수 없습니다");
     }
     validateSchedule(openAt, freeAt, price, now);
     this.openAt = openAt;
