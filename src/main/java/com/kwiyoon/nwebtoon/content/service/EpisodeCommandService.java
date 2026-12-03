@@ -14,12 +14,14 @@ import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 작가의 회차 등록·수정. */
 @Service
@@ -30,6 +32,7 @@ public class EpisodeCommandService {
   private final WebtoonRepository webtoonRepository;
   private final EpisodeRepository episodeRepository;
   private final Clock clock;
+  private final PlatformTransactionManager transactionManager;
 
   public EpisodeDetailResponse register(Long webtoonId, Long userId, EpisodeCreateRequest request) {
     LocalDateTime now = LocalDateTime.now(clock);
@@ -68,12 +71,15 @@ public class EpisodeCommandService {
 
   public EpisodeDetailResponse update(
       Long webtoonId, int episodeNo, Long userId, EpisodeUpdateRequest request) {
+    // 권한은 잠금 전에 별도 트랜잭션에서 확인한다. 작가가 아니면 잠금을 기다리지 않고 바로 403이고,
+    // 이 트랜잭션에는 일반 조회가 남지 않는다
+    checkOwnerInSeparateTransaction(webtoonId, userId);
     // 회차 쓰기 잠금을 이 트랜잭션의 첫 조회로 잡는다. 잠금 전에 일반 조회를 하면 MySQL이 그 시점 스냅샷을 고정해,
     // 잠금 뒤에 읽는 이미지 목록이 앞선 수정이 커밋하기 전 것일 수 있다
-    Optional<Episode> locked = episodeRepository.findForUpdate(webtoonId, episodeNo);
-    findOwnWebtoon(webtoonId, userId);
     Episode episode =
-        locked.orElseThrow(() -> ApiException.notFound("EPISODE_NOT_FOUND", "회차를 찾을 수 없습니다"));
+        episodeRepository
+            .findForUpdate(webtoonId, episodeNo)
+            .orElseThrow(() -> ApiException.notFound("EPISODE_NOT_FOUND", "회차를 찾을 수 없습니다"));
     // 잠금 뒤에 읽은 "지금"으로 공개 여부를 판단한다
     LocalDateTime now = LocalDateTime.now(clock);
 
@@ -99,6 +105,13 @@ public class EpisodeCommandService {
     }
     episodeRepository.flush();
     return EpisodeDetailResponse.from(webtoonId, episode);
+  }
+
+  private void checkOwnerInSeparateTransaction(Long webtoonId, Long userId) {
+    TransactionTemplate separate = new TransactionTemplate(transactionManager);
+    separate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    separate.setReadOnly(true);
+    separate.executeWithoutResult(s -> findOwnWebtoon(webtoonId, userId));
   }
 
   private Webtoon findOwnWebtoon(Long webtoonId, Long userId) {

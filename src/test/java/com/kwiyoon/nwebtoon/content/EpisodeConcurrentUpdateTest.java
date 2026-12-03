@@ -1,11 +1,14 @@
 package com.kwiyoon.nwebtoon.content;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kwiyoon.nwebtoon.TestcontainersConfiguration;
+import com.kwiyoon.nwebtoon.common.error.ApiException;
 import com.kwiyoon.nwebtoon.content.dto.EpisodeUpdateRequest;
 import com.kwiyoon.nwebtoon.content.dto.ImageRequest;
 import com.kwiyoon.nwebtoon.content.service.EpisodeCommandService;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -19,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -125,6 +129,33 @@ class EpisodeConcurrentUpdateTest {
             row.get("height"));
       }
     }
+  }
+
+  @Test
+  @DisplayName("[#5-AC1] 작가가 회차를 잠그고 있어도 작가가 아닌 사람의 수정은 기다리지 않고 바로 403")
+  void nonAuthorDoesNotWaitForLock() throws Exception {
+    original = jdbc.queryForMap("SELECT title, thumbnail_url FROM episodes WHERE id = 1002");
+    CountDownLatch authorHoldsLock = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(1);
+    Future<?> author =
+        pool.submit(() ->
+            tx.executeWithoutResult(s -> {
+              service.update(
+                  101L, 2, 9001L, new EpisodeUpdateRequest("잠금 중", null, null, null, null, null));
+              authorHoldsLock.countDown();
+              sleep(3000);
+            }));
+    authorHoldsLock.await(10, TimeUnit.SECONDS);
+    long start = System.nanoTime();
+    assertThatThrownBy(() ->
+            service.update(
+                101L, 2, 9002L, new EpisodeUpdateRequest("남의 수정", null, null, null, null, null)))
+        .isInstanceOf(ApiException.class)
+        .extracting(e -> ((ApiException) e).status())
+        .isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1));
+    author.get(20, TimeUnit.SECONDS);
+    pool.shutdown();
   }
 
   private static EpisodeUpdateRequest images(String... urls) {
