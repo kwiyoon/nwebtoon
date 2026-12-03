@@ -22,6 +22,11 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
   Page<Episode> findByWebtoon_IdAndOpenAtLessThanEqual(
       Long webtoonId, LocalDateTime now, Pageable pageable);
 
+  /** 공개 여부와 상관없이 찾는다 (작가의 등록·수정용). */
+  Optional<Episode> findByWebtoon_IdAndEpisodeNo(Long webtoonId, int episodeNo);
+
+  boolean existsByWebtoon_IdAndEpisodeNo(Long webtoonId, int episodeNo);
+
   Optional<Episode> findByWebtoon_IdAndEpisodeNoAndOpenAtLessThanEqual(
       Long webtoonId, int episodeNo, LocalDateTime now);
 

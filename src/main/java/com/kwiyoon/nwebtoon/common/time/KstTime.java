@@ -8,6 +8,11 @@ public final class KstTime {
 
   private KstTime() {}
 
+  /** 요청으로 받은 시각(어느 오프셋이든)을 서울 시각으로 바꾼다. */
+  public static LocalDateTime toLocal(OffsetDateTime time) {
+    return time == null ? null : time.atZoneSameInstant(TimeConfig.ZONE).toLocalDateTime();
+  }
+
   public static OffsetDateTime toOffset(LocalDateTime time) {
     return time == null ? null : time.atZone(TimeConfig.ZONE).toOffsetDateTime();
   }
