@@ -20,16 +20,17 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, Long
   int deleteOne(Long userId, Long webtoonId);
 
   /**
-   * 관심 등록. 이미 (독자, 작품) 줄이 있으면 넣지 않고 넘어간다 (MySQL INSERT IGNORE). 확인과 삽입을 DB가 한 문장으로 처리하므로 같은 독자의 동시
-   * 등록도 오류 없이 한 줄만 남는다. 넣었으면 1, 이미 있었으면 0.
+   * 관심 등록. 이미 (독자, 작품) 줄이 있으면 아무것도 바꾸지 않는다 (MySQL ON DUPLICATE KEY UPDATE). 확인과 삽입을 DB가 한 문장으로
+   * 처리하므로 같은 독자의 동시 등록도 오류 없이 한 줄만 남는다. INSERT IGNORE와 달리 외래 키 위반(없는 사용자)은 오류로 올라온다.
    */
   @Modifying
   @Query(
       value =
-          "INSERT IGNORE INTO subscriptions (user_id, webtoon_id, created_at)"
-              + " VALUES (:userId, :webtoonId, :now)",
+          "INSERT INTO subscriptions (user_id, webtoon_id, created_at)"
+              + " VALUES (:userId, :webtoonId, :now)"
+              + " ON DUPLICATE KEY UPDATE id = id",
       nativeQuery = true)
-  int insertIgnore(Long userId, Long webtoonId, java.time.LocalDateTime now);
+  int insertIfAbsent(Long userId, Long webtoonId, java.time.LocalDateTime now);
 
   /** 알림 대상: 공개 시각 이전에 등록한 독자. 독자 번호 순으로 afterUserId 다음부터 limit명. */
   @Query(

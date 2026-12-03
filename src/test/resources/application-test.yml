@@ -1,8 +1,8 @@
 # 샘플 데이터가 필요한 테스트가 이 프로필을 켠다
 spring:
-  sql:
-    init:
-      mode: always
+  flyway:
+    # 스키마 마이그레이션 + 샘플 데이터
+    locations: classpath:db/migration,classpath:db/sample
 
 nwebtoon:
   notification:

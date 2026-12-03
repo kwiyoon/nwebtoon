@@ -7,9 +7,12 @@ spring:
     password: ${DB_PASSWORD:}
   jpa:
     hibernate:
-      ddl-auto: update
-    # Hibernate가 테이블을 만든 뒤 data.sql을 실행 (local·test 프로필에서만 실행됨)
-    defer-datasource-initialization: true
+      # 스키마는 Flyway 마이그레이션(db/migration)이 만들고, JPA는 엔티티와 맞는지 검사만 한다
+      ddl-auto: validate
+  flyway:
+    # 마이그레이션 도입 전에 만든 DB(부하 테스트 DB)는 V1 상태로 표시하고 V2부터 적용한다
+    baseline-on-migrate: true
+    baseline-version: 1
     properties:
       hibernate:
         jdbc:

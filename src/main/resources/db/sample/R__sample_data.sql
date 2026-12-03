@@ -1,3 +1,4 @@
+-- 샘플 데이터 (local·test 프로필에서만 Flyway가 실행). 내용이 바뀌면 다시 실행되며, 중복 삽입은 무시한다
 -- 개발용 소량 샘플 데이터. local·test 프로필에서만 적재된다. 다시 실행해도 새로 들어가는 것은 없다.
 -- 부하 테스트용 대량 시드 데이터는 따로 만든다.
 -- 시각은 처음 적재한 시점(NOW()) 기준이다. 이후 재시작해도 처음 시각이 유지된다.
@@ -8,7 +9,10 @@ INSERT IGNORE INTO users (id, name, role, created_at) VALUES
   (9001, '한서', 'AUTHOR', NOW()),
   (9002, '이담', 'AUTHOR', NOW()),
   (2001, '독자1', 'READER', NOW()),
-  (2002, '독자2', 'READER', NOW());
+  (2002, '독자2', 'READER', NOW()),
+  (2003, '독자3', 'READER', NOW()),
+  (2004, '독자4', 'READER', NOW()),
+  (2005, '독자5', 'READER', NOW());
 
 INSERT IGNORE INTO webtoons (id, author_id, title, description, weekday,
                              thumbnail_url, thumbnail_width, thumbnail_height, created_at) VALUES
@@ -56,6 +60,9 @@ INSERT IGNORE INTO cookie_wallets (user_id, balance, updated_at) VALUES
   (2001, 10, NOW()),
   (2002, 0, NOW()),
   (9001, 0, NOW()),
-  (9002, 0, NOW());
+  (9002, 0, NOW()),
+  (2003, 0, NOW()),
+  (2004, 0, NOW()),
+  (2005, 0, NOW());
 INSERT IGNORE INTO cookie_histories (id, user_id, type, amount, episode_id, idempotency_key, created_at) VALUES
   (1, 2001, 'CHARGE', 10, NULL, '00000000-0000-0000-0000-000000000001', NOW());

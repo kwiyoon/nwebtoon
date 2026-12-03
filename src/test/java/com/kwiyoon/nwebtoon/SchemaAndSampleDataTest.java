@@ -33,6 +33,41 @@ class SchemaAndSampleDataTest {
   }
 
   @Test
+  @DisplayName("[#9-AC1·AC2] 스키마는 Flyway가 만들고, 영역 간 참조에 외래 키가 걸려 있다")
+  void crossAreaForeignKeysExist() {
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT MAX(version) FROM flyway_schema_history WHERE success = 1", String.class))
+        .isEqualTo("2");
+    assertThat(
+            jdbc.queryForList(
+                "SELECT constraint_name FROM information_schema.referential_constraints"
+                    + " WHERE constraint_schema = DATABASE() AND constraint_name LIKE 'fk\\_%'",
+                String.class))
+        .containsExactlyInAnyOrder(
+            "fk_webtoons_author",
+            "fk_subscriptions_user",
+            "fk_subscriptions_webtoon",
+            "fk_episode_passes_user",
+            "fk_episode_passes_episode",
+            "fk_notifications_user",
+            "fk_notifications_episode",
+            "fk_cookie_wallets_user",
+            "fk_cookie_histories_user",
+            "fk_cookie_histories_episode");
+  }
+
+  @Test
+  @DisplayName("[#9-AC3] 없는 사용자를 가리키는 열람권은 DB가 거부한다")
+  void unknownUserIsRejectedByDb() {
+    assertThatThrownBy(() ->
+            jdbc.update(
+                "INSERT INTO episode_passes (user_id, episode_id, purchased_at)"
+                    + " VALUES (999999, 1001, NOW())"))
+        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+  }
+
+  @Test
   @DisplayName("[#3-AC2] 같은 작품에 같은 회차 번호는 저장할 수 없다")
   void duplicateEpisodeNoIsRejected() {
     assertThatThrownBy(() ->
@@ -100,7 +135,7 @@ class SchemaAndSampleDataTest {
   @Test
   @DisplayName("[#3-AC8] test 프로필에서는 샘플 데이터가 적재된다")
   void sampleDataIsLoaded() {
-    assertThat(count("users")).isEqualTo(4);
+    assertThat(count("users")).isEqualTo(7);
     assertThat(count("webtoons")).isEqualTo(2);
     assertThat(count("episodes")).isEqualTo(6);
     assertThat(count("episode_images")).isEqualTo(10);

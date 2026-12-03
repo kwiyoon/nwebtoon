@@ -265,6 +265,15 @@ class NewEpisodeNotificationTest {
   }
 
   @Test
+  @DisplayName("[#9-AC4] 없는 사용자의 관심 등록은 조용히 무시되지 않고 404")
+  void unknownUserSubscribe() throws Exception {
+    mvc.perform(post("/api/v1/webtoons/102/subscriptions").header("X-User-Id", 999999))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"));
+    assertThat(count("SELECT COUNT(*) FROM subscriptions WHERE user_id = 999999")).isZero();
+  }
+
+  @Test
   @DisplayName("[#6-AC4] 없는 작품에 관심 등록하면 404")
   void unknownWebtoon() throws Exception {
     mvc.perform(post("/api/v1/webtoons/999999/subscriptions").header("X-User-Id", 2001))
