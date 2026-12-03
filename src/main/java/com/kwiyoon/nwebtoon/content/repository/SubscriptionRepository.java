@@ -14,7 +14,10 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, Long
 
   boolean existsByUserIdAndWebtoonId(Long userId, Long webtoonId);
 
-  long deleteByUserIdAndWebtoonId(Long userId, Long webtoonId);
+  /** 관심 취소. 조회 후 삭제가 아니라 DELETE 한 문장이라, 같은 독자의 동시 취소도 오류 없이 처리된다. 지웠으면 1, 이미 없었으면 0. */
+  @Modifying
+  @Query("delete from Subscription s where s.userId = :userId and s.webtoonId = :webtoonId")
+  int deleteOne(Long userId, Long webtoonId);
 
   /**
    * 관심 등록. 이미 (독자, 작품) 줄이 있으면 넣지 않고 넘어간다 (MySQL INSERT IGNORE). 확인과 삽입을 DB가 한 문장으로 처리하므로 같은 독자의 동시

@@ -235,6 +235,36 @@ class NewEpisodeNotificationTest {
   }
 
   @Test
+  @DisplayName("[#6-AC1] 같은 독자의 관심 취소가 동시에 와도 모두 200이고 줄이 지워진다")
+  void concurrentUnsubscribe() throws Exception {
+    jdbc.update(
+        "INSERT INTO subscriptions (user_id, webtoon_id, created_at) VALUES (2005, 102, ?)", OPEN);
+    java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.ExecutorService pool =
+        java.util.concurrent.Executors.newFixedThreadPool(4);
+    java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      results.add(
+          pool.submit(() -> {
+            start.await();
+            return mvc.perform(
+                    delete("/api/v1/webtoons/102/subscriptions").header("X-User-Id", 2005))
+                .andReturn()
+                .getResponse()
+                .getStatus();
+          }));
+    }
+    start.countDown();
+    for (var r : results) {
+      assertThat(r.get(20, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(200);
+    }
+    pool.shutdown();
+    assertThat(
+            count("SELECT COUNT(*) FROM subscriptions WHERE user_id = 2005 AND webtoon_id = 102"))
+        .isZero();
+  }
+
+  @Test
   @DisplayName("[#6-AC4] 없는 작품에 관심 등록하면 404")
   void unknownWebtoon() throws Exception {
     mvc.perform(post("/api/v1/webtoons/999999/subscriptions").header("X-User-Id", 2001))

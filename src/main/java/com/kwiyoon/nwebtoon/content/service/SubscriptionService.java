@@ -29,7 +29,7 @@ public class SubscriptionService {
 
   public SubscriptionResponse unsubscribe(Long webtoonId, Long userId) {
     requireWebtoon(webtoonId);
-    subscriptionRepository.deleteByUserIdAndWebtoonId(userId, webtoonId);
+    subscriptionRepository.deleteOne(userId, webtoonId);
     return new SubscriptionResponse(
         webtoonId, false, subscriptionRepository.countByWebtoonId(webtoonId));
   }
