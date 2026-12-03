@@ -36,7 +36,7 @@ public class WebtoonController {
       @CurrentUserId Long userId,
       @PathVariable Long webtoonId,
       @RequestParam(defaultValue = "1") int page,
-      @RequestParam(required = false) Integer size,
+      @RequestParam(required = false) Long size,
       @RequestParam(defaultValue = "DESC") EpisodeOrder order) {
     return webtoonQueryService.detail(webtoonId, userId, page, PageSize.of(size), order);
   }

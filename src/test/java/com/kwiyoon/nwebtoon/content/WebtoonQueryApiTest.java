@@ -6,6 +6,8 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -65,6 +67,15 @@ class WebtoonQueryApiTest {
     }
 
     @Test
+    @DisplayName("[#4-AC4] 지원하지 않는 메서드도 공통 오류 형식(405)으로 응답하고 허용 메서드를 알려 준다")
+    void methodNotAllowedUsesCommonFormat() throws Exception {
+      mvc.perform(post("/api/v1/webtoons/101").header("X-User-Id", 2001))
+          .andExpect(status().isMethodNotAllowed())
+          .andExpect(header().string("Allow", org.hamcrest.Matchers.containsString("GET")))
+          .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
+    }
+
+    @Test
     @DisplayName("[#4-AC2] 시각은 +09:00으로 응답한다")
     void timesAreKst() throws Exception {
       mvc.perform(as(2001, "/api/v1/webtoons/101"))
@@ -78,6 +89,10 @@ class WebtoonQueryApiTest {
       mvc.perform(as(2001, "/api/v1/webtoons/101"))
           .andExpect(jsonPath("$.episodes.size").value(20));
       mvc.perform(as(2001, "/api/v1/webtoons/101?size=100"))
+          .andExpect(jsonPath("$.episodes.size").value(50));
+      // 정수 범위를 넘는 큰 크기도 거부하지 않고 50으로 줄인다
+      mvc.perform(as(2001, "/api/v1/webtoons/101?size=2147483648"))
+          .andExpect(status().isOk())
           .andExpect(jsonPath("$.episodes.size").value(50));
     }
 

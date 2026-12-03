@@ -10,13 +10,13 @@ public final class PageSize {
 
   private PageSize() {}
 
-  public static int of(Integer requested) {
+  public static int of(Long requested) {
     if (requested == null) {
       return DEFAULT;
     }
     if (requested < 1) {
       throw ApiException.badRequest("size는 1 이상이어야 합니다");
     }
-    return Math.min(requested, MAX);
+    return (int) Math.min(requested, MAX);
   }
 }
