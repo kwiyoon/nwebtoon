@@ -105,7 +105,8 @@ class SchemaAndSampleDataTest {
     assertThat(count("episodes")).isEqualTo(6);
     assertThat(count("episode_images")).isEqualTo(10);
     assertThat(count("subscriptions")).isEqualTo(1);
-    assertThat(count("cookie_wallets")).isEqualTo(1);
+    // 지갑은 사용자마다 하나씩
+    assertThat(count("cookie_wallets")).isEqualTo(count("users"));
     assertThat(count("cookie_histories")).isEqualTo(1);
   }
 

@@ -12,12 +12,12 @@ import org.springframework.transaction.annotation.Transactional;
 /** 다른 패키지가 사용자 정보를 얻는 통로. 사용자 엔티티는 밖으로 내보내지 않는다. */
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class UserQueryService {
 
   private final UserRepository userRepository;
 
   /** 사용자 번호 → 이름. 여러 명을 한 번에 조회한다. */
+  @Transactional(readOnly = true)
   public Map<Long, String> findNames(Collection<Long> userIds) {
     if (userIds.isEmpty()) {
       return Map.of();

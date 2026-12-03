@@ -16,7 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class EpisodeQueryService {
 
   private final WebtoonRepository webtoonRepository;
@@ -25,6 +24,7 @@ public class EpisodeQueryService {
   private final Clock clock;
 
   /** 회차 보기. 공개 전 회차는 없는 회차와 같이 404. 유료 구간 회차는 열람권이 있어야 이미지를 준다. */
+  @Transactional(readOnly = true)
   public EpisodeViewResponse view(Long webtoonId, int episodeNo, Long userId) {
     LocalDateTime now = LocalDateTime.now(clock);
     if (!webtoonRepository.existsById(webtoonId)) {

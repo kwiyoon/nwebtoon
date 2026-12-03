@@ -31,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class WebtoonQueryService {
 
   private final WebtoonRepository webtoonRepository;
@@ -42,6 +41,7 @@ public class WebtoonQueryService {
   private final Clock clock;
 
   /** 요일별 작품 목록. 관심 수·최근 공개 시각·작가 이름은 작품 수와 무관하게 한 번씩 모아서 조회한다. */
+  @Transactional(readOnly = true)
   public WebtoonListResponse listByWeekday(Weekday weekday, WebtoonSort sort) {
     LocalDateTime now = LocalDateTime.now(clock);
     // 같은 "지금"에서 오늘 시작을 계산해, 두 번 읽는 사이 자정이 지나도 기준이 어긋나지 않게 한다
@@ -93,6 +93,7 @@ public class WebtoonQueryService {
   }
 
   /** 작품 상세 + 공개된 회차 목록. 페이지는 1부터. */
+  @Transactional(readOnly = true)
   public WebtoonDetailResponse detail(
       Long webtoonId, Long userId, int page, int size, EpisodeOrder order) {
     if (page < 1) {
