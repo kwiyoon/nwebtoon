@@ -10,13 +10,19 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /** 회차를 이루는 이미지 한 장. 세로로 이어 보이는 순서를 가진다. */
 @Entity
-@Table(name = "episode_images")
+@Table(
+    name = "episode_images",
+    uniqueConstraints =
+        @UniqueConstraint(
+            name = "uk_episode_images_episode_seq",
+            columnNames = {"episode_id", "seq"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class EpisodeImage {
