@@ -11,7 +11,7 @@ import java.util.List;
 /** 형식 검사는 여기서, 공개·무료 전환 시각과 가격의 관계는 회차 도메인에서 검사한다. */
 public record EpisodeCreateRequest(
     @NotNull @Min(1) Integer episodeNo,
-    @NotBlank String title,
+    @NotBlank @Size(max = 100) String title,
     @NotNull @Valid ImageRequest thumbnail,
     @NotNull @Size(min = 1, max = 200) List<@NotNull @Valid ImageRequest> images,
     @NotNull OffsetDateTime openAt,

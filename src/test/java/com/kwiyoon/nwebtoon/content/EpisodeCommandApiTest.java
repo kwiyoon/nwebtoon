@@ -174,6 +174,32 @@ class EpisodeCommandApiTest {
   }
 
   @Test
+  @DisplayName("[#5-AC12] 제목 100자·이미지 URL 500자를 넘으면 409나 500이 아니라 400")
+  void lengthLimits() throws Exception {
+    String longTitle = "가".repeat(101);
+    register(
+            9001,
+            createBody(6, images(1), at(1), at(8), 2).replace("\"6화\"", "\"" + longTitle + "\""))
+        .andExpect(status().isBadRequest());
+    String longUrl = "https://img/" + "a".repeat(500);
+    register(
+            9001,
+            createBody(
+                6, "[{\"url\":\"" + longUrl + "\",\"width\":1,\"height\":1}]", at(1), at(8), 2))
+        .andExpect(status().isBadRequest());
+    update(9001, 1, "{\"title\":\"" + longTitle + "\"}").andExpect(status().isBadRequest());
+  }
+
+  @Test
+  @DisplayName("[#5-AC6] 밀리초 아래만 다른 공개·무료 전환 시각은 같은 시각으로 보고 유료면 거부한다")
+  void subMillisecondPaidWindowIsRejected() throws Exception {
+    String base = OffsetDateTime.now(KST).plusDays(1).withNano(0).toString().replace("+09:00", "");
+    register(
+            9001, createBody(6, images(1), base + ".123456100+09:00", base + ".123456200+09:00", 2))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
   @DisplayName("[#5-AC10] 수정 결과는 다음 조회부터 회차 보기·작품 상세에 반영된다")
   void updateIsVisible() throws Exception {
     update(

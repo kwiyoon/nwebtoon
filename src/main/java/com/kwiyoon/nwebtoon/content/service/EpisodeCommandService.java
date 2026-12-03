@@ -55,19 +55,25 @@ public class EpisodeCommandService {
       // 동시에 같은 회차 번호가 들어오면 (작품, 회차 번호) 고유 제약이 두 번째를 막는다
       episodeRepository.saveAndFlush(episode);
     } catch (DataIntegrityViolationException e) {
-      throw duplicated();
+      // 회차 번호 고유 제약 위반만 409. 그 밖의 저장 오류는 그대로 올린다
+      if (String.valueOf(e.getMostSpecificCause().getMessage())
+          .contains("uk_episodes_webtoon_episode_no")) {
+        throw duplicated();
+      }
+      throw e;
     }
     return EpisodeDetailResponse.from(webtoonId, episode);
   }
 
   public EpisodeDetailResponse update(
       Long webtoonId, int episodeNo, Long userId, EpisodeUpdateRequest request) {
-    LocalDateTime now = LocalDateTime.now(clock);
     findOwnWebtoon(webtoonId, userId);
+    // 잠금을 잡은 뒤의 최신 상태와 그 뒤에 읽은 "지금"으로 판단한다 (공개 직전 수정·동시 수정 대비)
     Episode episode =
         episodeRepository
-            .findByWebtoon_IdAndEpisodeNo(webtoonId, episodeNo)
+            .findForUpdate(webtoonId, episodeNo)
             .orElseThrow(() -> ApiException.notFound("EPISODE_NOT_FOUND", "회차를 찾을 수 없습니다"));
+    LocalDateTime now = LocalDateTime.now(clock);
 
     if (request.title() != null) {
       episode.changeTitle(request.title());

@@ -1,6 +1,7 @@
 package com.kwiyoon.nwebtoon.content.repository;
 
 import com.kwiyoon.nwebtoon.content.domain.Episode;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 public interface EpisodeRepository extends JpaRepository<Episode, Long> {
@@ -26,6 +28,11 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
   Optional<Episode> findByWebtoon_IdAndEpisodeNo(Long webtoonId, int episodeNo);
 
   boolean existsByWebtoon_IdAndEpisodeNo(Long webtoonId, int episodeNo);
+
+  /** 수정용. 회차 행에 쓰기 잠금을 걸어 같은 회차 수정을 차례로 처리한다. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select e from Episode e where e.webtoon.id = :webtoonId and e.episodeNo = :episodeNo")
+  Optional<Episode> findForUpdate(Long webtoonId, int episodeNo);
 
   Optional<Episode> findByWebtoon_IdAndEpisodeNoAndOpenAtLessThanEqual(
       Long webtoonId, int episodeNo, LocalDateTime now);
