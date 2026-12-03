@@ -26,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 쿠키 충전·잔액·구매. 충전과 구매는 독자의 지갑에 쓰기 잠금을 걸고 처리해, 같은 독자의 요청이 동시에 와도 차례로 처리된다. 지갑은 사용자마다 하나씩 미리 있다. */
@@ -65,7 +66,8 @@ public class CookieService {
     return new ChargeResponse(history.getId(), amount);
   }
 
-  @Transactional(readOnly = true)
+  // 잔액과 내역을 같은 시점의 데이터로 읽는다. 사이에 들어온 충전이 내역에만 보이는 일을 막는다 (MySQL 기본값과 같음을 명시)
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public CookieBalanceResponse balance(Long userId, Long cursor, int size) {
     CookieWallet wallet =
         walletRepository
