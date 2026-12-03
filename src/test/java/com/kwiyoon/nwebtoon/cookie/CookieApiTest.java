@@ -105,6 +105,22 @@ class CookieApiTest {
   }
 
   @Test
+  @DisplayName("[#7-AC1·AC4] 충전 1회 100만 초과는 400, 잔액 저장 범위를 넘는 충전은 409이고 잔액·내역 모두 그대로")
+  void chargeLimits() throws Exception {
+    charge(2002, UUID.randomUUID().toString(), "{\"amount\":1000001}")
+        .andExpect(status().isBadRequest());
+    jdbc.update("UPDATE cookie_wallets SET balance = 2147483000 WHERE user_id = 2002");
+    charge(2002, UUID.randomUUID().toString(), "{\"amount\":1000}")
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("COOKIE_BALANCE_LIMIT_EXCEEDED"));
+    org.assertj.core.api.Assertions.assertThat(balance(2002)).isEqualTo(2147483000);
+    org.assertj.core.api.Assertions.assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM cookie_histories WHERE user_id = 2002", Integer.class))
+        .isZero();
+  }
+
+  @Test
   @DisplayName("[#7-AC4·AC5] 잔액은 즉시 반영되고 내역 합계와 같다. 내역은 최신순 커서, 사용 내역에 작품·회차 번호")
   void balanceAndHistory() throws Exception {
     charge(2001, UUID.randomUUID().toString(), "{\"amount\":3}").andExpect(status().isOk());
@@ -112,13 +128,13 @@ class CookieApiTest {
     mvc.perform(get("/api/v1/users/me/cookies?size=2").header("X-User-Id", 2001))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.balance").value(11))
-        .andExpect(jsonPath("$.histories", hasSize(2)))
-        .andExpect(jsonPath("$.histories[0].type").value("USE"))
-        .andExpect(jsonPath("$.histories[0].amount").value(-2))
-        .andExpect(jsonPath("$.histories[0].webtoonId").value(101))
-        .andExpect(jsonPath("$.histories[0].episodeNo").value(4))
-        .andExpect(jsonPath("$.histories[1].type").value("CHARGE"))
-        .andExpect(jsonPath("$.histories[1].episodeNo").value(nullValue()))
+        .andExpect(jsonPath("$.history", hasSize(2)))
+        .andExpect(jsonPath("$.history[0].type").value("USE"))
+        .andExpect(jsonPath("$.history[0].amount").value(-2))
+        .andExpect(jsonPath("$.history[0].webtoonId").value(101))
+        .andExpect(jsonPath("$.history[0].episodeNo").value(4))
+        .andExpect(jsonPath("$.history[1].type").value("CHARGE"))
+        .andExpect(jsonPath("$.history[1].episodeNo").value(nullValue()))
         .andExpect(jsonPath("$.hasNext").value(true));
     org.assertj.core.api.Assertions.assertThat(balance(2001)).isEqualTo(historySum(2001));
   }

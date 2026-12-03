@@ -54,6 +54,11 @@ public class CookieService {
       }
       return new ChargeResponse(h.getId(), h.getAmount());
     }
+    // 내역을 남기기 전에 확인해, 거부할 때 잔액과 내역이 모두 그대로 남게 한다
+    if (!wallet.canCharge(amount)) {
+      throw new ApiException(
+          HttpStatus.CONFLICT, "COOKIE_BALANCE_LIMIT_EXCEEDED", "잔액 한도를 넘는 충전입니다");
+    }
     CookieHistory history =
         historyRepository.save(CookieHistory.charge(userId, amount, idempotencyKey));
     wallet.charge(amount);

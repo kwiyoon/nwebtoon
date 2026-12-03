@@ -37,7 +37,15 @@ public class CookieWallet {
     if (amount < 1) {
       throw new IllegalArgumentException("충전 수량은 1 이상이어야 합니다: " + amount);
     }
+    if (!canCharge(amount)) {
+      throw new IllegalArgumentException("잔액 한도를 넘는 충전입니다: 잔액 " + balance + ", 충전 " + amount);
+    }
     this.balance += amount;
+  }
+
+  /** 충전 뒤 잔액이 저장 범위(int)를 넘지 않는지. 넘으면 음수로 뒤집혀 잔액 = 내역 합계가 깨진다. */
+  public boolean canCharge(int amount) {
+    return (long) balance + amount <= Integer.MAX_VALUE;
   }
 
   public boolean canUse(int amount) {
