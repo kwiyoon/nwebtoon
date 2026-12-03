@@ -121,6 +121,16 @@ public class Episode {
     replaceImages(images);
   }
 
+  /** 공개 시각이 지났는지. 공개 전 회차는 어떤 응답에도 나타나지 않는다. */
+  public boolean isOpenAt(LocalDateTime now) {
+    return !openAt.isAfter(now);
+  }
+
+  /** 요청 시각 기준 열람 상태. 가격 0이거나 무료 전환 시각이 지났으면 무료. */
+  public EpisodeAccess accessAt(LocalDateTime now) {
+    return price == 0 || !freeAt.isAfter(now) ? EpisodeAccess.FREE : EpisodeAccess.PAID;
+  }
+
   public List<EpisodeImage> getImages() {
     return Collections.unmodifiableList(images);
   }

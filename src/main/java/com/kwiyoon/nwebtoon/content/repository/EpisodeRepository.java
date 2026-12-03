@@ -1,0 +1,45 @@
+package com.kwiyoon.nwebtoon.content.repository;
+
+import com.kwiyoon.nwebtoon.content.domain.Episode;
+import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+
+public interface EpisodeRepository extends JpaRepository<Episode, Long> {
+
+  /** 작품별 가장 최근에 공개된 회차의 공개 시각. 공개 전 회차는 제외. */
+  @Query(
+      "select e.webtoon.id as webtoonId, max(e.openAt) as lastOpenAt from Episode e"
+          + " where e.webtoon.id in :webtoonIds and e.openAt <= :now group by e.webtoon.id")
+  List<LastOpen> findLastOpenAt(Collection<Long> webtoonIds, LocalDateTime now);
+
+  /** 공개된 회차만 페이지로 조회. 정렬은 Pageable로 받는다. */
+  Page<Episode> findByWebtoon_IdAndOpenAtLessThanEqual(
+      Long webtoonId, LocalDateTime now, Pageable pageable);
+
+  Optional<Episode> findByWebtoon_IdAndEpisodeNoAndOpenAtLessThanEqual(
+      Long webtoonId, int episodeNo, LocalDateTime now);
+
+  /** 공개된 회차 중 바로 앞 회차 번호. 없으면 null. */
+  @Query(
+      "select max(e.episodeNo) from Episode e where e.webtoon.id = :webtoonId"
+          + " and e.episodeNo < :episodeNo and e.openAt <= :now")
+  Integer findPrevEpisodeNo(Long webtoonId, int episodeNo, LocalDateTime now);
+
+  /** 공개된 회차 중 바로 다음 회차 번호. 없으면 null. */
+  @Query(
+      "select min(e.episodeNo) from Episode e where e.webtoon.id = :webtoonId"
+          + " and e.episodeNo > :episodeNo and e.openAt <= :now")
+  Integer findNextEpisodeNo(Long webtoonId, int episodeNo, LocalDateTime now);
+
+  interface LastOpen {
+    Long getWebtoonId();
+
+    LocalDateTime getLastOpenAt();
+  }
+}
