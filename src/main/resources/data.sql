@@ -51,7 +51,11 @@ INSERT IGNORE INTO subscriptions (id, user_id, webtoon_id, created_at) VALUES
   (1, 2001, 101, NOW() - INTERVAL 30 DAY);
 
 -- 독자 2001의 쿠키 10개 (지갑 잔액 = 내역 합계)
+-- 지갑은 사용자마다 하나씩 (1:1)
 INSERT IGNORE INTO cookie_wallets (user_id, balance, updated_at) VALUES
-  (2001, 10, NOW());
+  (2001, 10, NOW()),
+  (2002, 0, NOW()),
+  (9001, 0, NOW()),
+  (9002, 0, NOW());
 INSERT IGNORE INTO cookie_histories (id, user_id, type, amount, episode_id, idempotency_key, created_at) VALUES
   (1, 2001, 'CHARGE', 10, NULL, '00000000-0000-0000-0000-000000000001', NOW());
