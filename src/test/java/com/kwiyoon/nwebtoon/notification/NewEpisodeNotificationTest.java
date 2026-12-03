@@ -51,6 +51,7 @@ class NewEpisodeNotificationTest {
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired NewEpisodeNotifier notifier;
+  @Autowired io.micrometer.core.instrument.MeterRegistry meterRegistry;
   @Autowired com.kwiyoon.nwebtoon.content.service.NewEpisodeService newEpisodeService;
   @Autowired MutableClock clock;
 
@@ -83,6 +84,17 @@ class NewEpisodeNotificationTest {
 
   private int count(String sql, Object... args) {
     return jdbc.queryForObject(sql, Integer.class, args);
+  }
+
+  @Test
+  @DisplayName("[#10-AC8] 발송을 마치면 공개 시각부터 걸린 시간을 알림 발송 지연 지표로 남긴다")
+  void deliveryDelayIsRecorded() {
+    clock.setTo(OPEN.plusSeconds(30));
+    notifier.notifyOpenedEpisodes();
+    io.micrometer.core.instrument.Timer timer =
+        meterRegistry.find("notification.delivery.delay").timer();
+    assertThat(timer).isNotNull();
+    assertThat(timer.max(java.util.concurrent.TimeUnit.SECONDS)).isGreaterThanOrEqualTo(30);
   }
 
   @Test
