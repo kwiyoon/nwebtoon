@@ -71,21 +71,36 @@ public class TwoLevelCache<K, V> {
   /**
    * 같은 키를 불러오는 중이면 그 결과를 기다리고, 아니면 직접 불러온다. 불러오기에서 난 예외는 기다린 쪽에도 그대로 올라간다. 먼저 시작한 쪽의 경로(요청/갱신)가
    * Redis 지표의 path 태그가 된다.
+   *
+   * <p>미리 채우기가 시작한 불러오기를 기다리다 Redis 오류(CacheUnavailableException)를 받은 경우, 요청·갱신 경로는 그 오류를 받지 않고 요청
+   * 경로로 다시 불러온다. 이때도 키마다 진행 중인 불러오기 하나를 같이 쓰므로 DB로 가는 요청은 키마다 하나다. 미리 채우기는 그 예외를 그대로 받아 실행을 멈춘다.
    */
   private V loadShared(K key, LoadPath path) {
-    CompletableFuture<V> mine = new CompletableFuture<>();
-    CompletableFuture<V> running = inFlight.putIfAbsent(key, mine);
-    if (running != null) {
-      return await(running);
+    while (true) {
+      CompletableFuture<V> mine = new CompletableFuture<>();
+      CompletableFuture<V> running = inFlight.putIfAbsent(key, mine);
+      if (running != null) {
+        try {
+          return await(running);
+        } catch (CacheUnavailableException e) {
+          if (path.warmup()) {
+            throw e;
+          }
+          // 실패한 불러오기가 남아 있어도 다시 붙지 않게 치우고, 요청 경로로 다시 시도한다
+          inFlight.remove(key, running);
+          path = LoadPath.REQUEST;
+          continue;
+        }
+      }
+      try {
+        mine.complete(remoteLoader.apply(key, path));
+      } catch (Throwable t) {
+        mine.completeExceptionally(t);
+      } finally {
+        inFlight.remove(key, mine);
+      }
+      return await(mine);
     }
-    try {
-      mine.complete(remoteLoader.apply(key, path));
-    } catch (Throwable t) {
-      mine.completeExceptionally(t);
-    } finally {
-      inFlight.remove(key, mine);
-    }
-    return await(mine);
   }
 
   private static <V> V await(CompletableFuture<V> future) {

@@ -101,6 +101,10 @@ public class RedisCacheClient {
                 redisKey,
                 jsonMapper.writeValueAsString(loaded),
                 CacheTtl.resolve(baseTtl, ttlJitterEnabled));
+        // Redis에 담기까지 끝난 미리 채우기만 채운 키로 센다 (실패는 error로 따로 센다)
+        if (path.warmup()) {
+          count(cacheName, "warmed", path);
+        }
       } catch (RuntimeException e) {
         markFailure();
         if (path.warmup()) {

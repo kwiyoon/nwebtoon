@@ -246,4 +246,91 @@ class TwoLevelCacheTest {
     assertThat(cache.get(1L)).isEqualTo("v1");
     assertThat(cache.get(1L)).isEqualTo("v2");
   }
+
+  @Test
+  @DisplayName(
+      "[#19-AC7] 미리 채우기가 시작한 불러오기가 Redis 오류로 실패해도, 거기 붙은 독자 요청은 요청 경로로 한 번만 다시 불러와 답하고 미리 채우기는 멈춘다")
+  void readerJoiningFailedWarmupFallsBackToRequestPath() throws Exception {
+    AtomicInteger requestLoads = new AtomicInteger();
+    CountDownLatch warmupEntered = new CountDownLatch(1);
+    CountDownLatch releaseWarmup = new CountDownLatch(1);
+    BiFunction<Long, LoadPath, String> loader =
+        (key, path) -> {
+          if (path.warmup()) {
+            warmupEntered.countDown();
+            await(releaseWarmup);
+            throw new CacheUnavailableException("Redis 호출 실패", new RuntimeException("down"));
+          }
+          requestLoads.incrementAndGet();
+          // 독자들이 모두 같은 불러오기에 붙을 수 있게 잠깐 머문다
+          sleep(200);
+          return "db-" + key;
+        };
+    TwoLevelCache<Long, String> cache =
+        new TwoLevelCache<>(
+            true, loader, 100, REFRESH, EXPIRE, Runnable::run, Ticker.systemTicker());
+
+    int readers = 5;
+    ExecutorService pool = Executors.newFixedThreadPool(readers + 1);
+    try {
+      Future<Throwable> warmup =
+          pool.submit(() -> {
+            try {
+              cache.warm(1L, false);
+              return null;
+            } catch (Throwable t) {
+              return t;
+            }
+          });
+      assertThat(warmupEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+      // 독자들이 기다리는 상태가 될 때까지 기다린 뒤 실패시킨다. 앞단이 같은 키의 독자를 하나로 묶으므로 하나는 미리 채우기의 불러오기에 붙어 대기(WAITING)하고
+      // 나머지는 그 뒤에서 막힌다(BLOCKED)
+      Thread[] readerThreads = new Thread[readers];
+      List<Future<String>> results = new ArrayList<>();
+      for (int i = 0; i < readers; i++) {
+        java.util.concurrent.FutureTask<String> task =
+            new java.util.concurrent.FutureTask<>(() -> cache.get(1L));
+        readerThreads[i] = new Thread(task);
+        readerThreads[i].start();
+        results.add(task);
+      }
+      for (Thread t : readerThreads) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!waiting(t) && System.nanoTime() < deadline) {
+          Thread.sleep(5);
+        }
+        assertThat(waiting(t)).isTrue();
+      }
+      releaseWarmup.countDown();
+
+      for (Future<String> r : results) {
+        assertThat(r.get(5, TimeUnit.SECONDS)).isEqualTo("db-1");
+      }
+      assertThat(warmup.get(5, TimeUnit.SECONDS)).isInstanceOf(CacheUnavailableException.class);
+      assertThat(requestLoads.get()).isEqualTo(1);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  private static boolean waiting(Thread t) {
+    return t.getState() == Thread.State.WAITING || t.getState() == Thread.State.BLOCKED;
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      latch.await(5, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private static void sleep(long millis) {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
 }
