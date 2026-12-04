@@ -1793,7 +1793,55 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=\"error\"}[1m]))",
+          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=\"error\",path!=\"warmup\"}[1m]))",
+          "legendFormat": "{{cache}}"
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "웜업으로 채운 키",
+      "description": "공개 임박 회차를 미리 채우느라 Redis에 새로 담은 키의 초당 수 (캐시별). 독자 요청이 아니라서 적중률 패널에는 섞이지 않는다",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 93
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",path=\"warmup\",result=~\"miss|refill\"}[1m]))",
           "legendFormat": "{{cache}}"
         }
       ]
