@@ -30,6 +30,13 @@ PAID="$(q "
   SELECT CONCAT('{\"webtoonId\":', webtoon_id, ',\"episodeNo\":', episode_no, ',\"price\":', price, '}')
   FROM episodes WHERE open_at <= NOW() AND free_at > NOW() AND price > 0 ORDER BY RAND(20261203) LIMIT 2000")"
 
+# 한 작품 몰림(hot)용: 관심 등록자 수 1위 작품의 공개된 무료 회차 (유료 구간은 열람권 없는 독자에게 403이라 조회수가 쌓이지 않는다)
+HOT="$(q "
+  SELECT CONCAT('{\"webtoonId\":', e.webtoon_id, ',\"episodeNo\":', e.episode_no, '}')
+  FROM episodes e
+  WHERE e.webtoon_id = (SELECT id FROM webtoons ORDER BY subscriber_count DESC, id LIMIT 1)
+    AND e.open_at <= NOW() AND (e.price = 0 OR e.free_at <= NOW())")"
+
 # 구매·충전용 독자: 잔액이 넉넉한 독자 5,000명 (같은 독자 연속 클릭 재현에 쓴다)
 BUYERS="$(q "SELECT user_id FROM cookie_wallets WHERE balance >= 10 AND user_id > 1000 ORDER BY RAND(20261203) LIMIT 5000" | paste -sd, -)"
 
@@ -39,6 +46,7 @@ BUYERS="$(q "SELECT user_id FROM cookie_wallets WHERE balance >= 10 AND user_id 
   echo "  \"topNew\": [$(echo "$TOP_NEW" | paste -sd, -)],"
   echo "  \"opened\": [$(echo "$OPENED" | paste -sd, -)],"
   echo "  \"paid\": [$(echo "$PAID" | paste -sd, -)],"
+  echo "  \"hot\": [$(echo "$HOT" | paste -sd, -)],"
   echo "  \"buyers\": [$BUYERS],"
   echo "  \"readerIdRange\": [1001, 1000000],"
   echo "  \"weekdays\": [\"MON\",\"TUE\",\"WED\",\"THU\",\"FRI\",\"SAT\",\"SUN\"]"
@@ -48,7 +56,7 @@ BUYERS="$(q "SELECT user_id FROM cookie_wallets WHERE balance >= 10 AND user_id 
 python3 - "$OUT" <<'PY'
 import json, sys
 t = json.load(open(sys.argv[1]))
-print(f"targets: topNew={len(t['topNew'])} opened={len(t['opened'])} paid={len(t['paid'])} buyers={len(t['buyers'])}")
+print(f"targets: topNew={len(t['topNew'])} opened={len(t['opened'])} paid={len(t['paid'])} hot={len(t['hot'])} buyers={len(t['buyers'])}")
 if len(t["topNew"]) < 20:
     sys.exit("상위 20개 작품의 새 회차가 20개보다 적다. 공개 시각 조정(adjust_open_time.sh)을 먼저 실행했는지 확인")
 if not t["paid"] or not t["buyers"]:
