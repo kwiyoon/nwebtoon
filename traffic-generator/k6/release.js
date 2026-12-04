@@ -21,6 +21,8 @@ const inBurst = () => {
   return now >= OPEN_AT && now < OPEN_AT + BURST_MINUTES * 60 * 1000;
 };
 
+const maxVUs = (api_, factor) => Math.max(10, Math.min(VU_CAP, rate(api_) * factor * 2));
+
 // 공개 순간 몰리는 API는 배율을 곱한 단계로, 나머지는 평시 그대로
 const ramp = (fn, api_, factor) => ({
   executor: 'ramping-arrival-rate',
@@ -29,8 +31,8 @@ const ramp = (fn, api_, factor) => ({
   timeUnit: '1s',
   // 가상 사용자 상한: 서버가 무너져 응답이 늦어지면 k6가 사용자를 끝없이 늘려 메모리가 바닥난다.
   // 상한을 넘는 요청은 보내지 못한 요청(dropped)으로 세고, 그 수 자체를 "감당 못 한 양"으로 기록한다
-  preAllocatedVUs: Math.max(5, Math.ceil(rate(api_) * factor * 0.5)),
-  maxVUs: Math.max(10, Math.min(VU_CAP, rate(api_) * factor * 2)),
+  preAllocatedVUs: Math.min(maxVUs(api_, factor), Math.max(5, Math.ceil(rate(api_) * factor * 0.5))),
+  maxVUs: maxVUs(api_, factor),
   stages: [
     { target: rate(api_), duration: `${preSeconds}s` },
     { target: rate(api_) * factor, duration: '5s' },

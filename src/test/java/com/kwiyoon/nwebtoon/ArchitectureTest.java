@@ -39,6 +39,16 @@ class ArchitectureTest {
           .because("[#3-AC7] content는 cookie·notification을 참조하지 않는다");
 
   @ArchTest
+  static final ArchRule statDoesNotDependOnOthers =
+      noClasses()
+          .that()
+          .resideInAPackage(ROOT + ".stat..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAnyPackage(ROOT + ".content..", ROOT + ".cookie..", ROOT + ".notification..")
+          .because("[#14-AC8] stat은 작품 번호로만 조회수를 다루고, 작품 정보는 content가 붙인다");
+
+  @ArchTest
   static final ArchRule entitiesResideInDomain =
       classes()
           .that()
@@ -93,6 +103,10 @@ class ArchitectureTest {
   @ArchTest
   static final ArchRule notificationDoesNotUseOtherRepositories = noOtherRepository("notification");
 
+  @ArchTest static final ArchRule statDoesNotUseOtherRepositories = noOtherRepository("stat");
+
+  @ArchTest static final ArchRule statDoesNotUseOtherEntities = noOtherDomain("stat");
+
   // 다른 패키지의 데이터는 그 패키지의 서비스를 통해서만 얻는다
   private static ArchRule noOtherRepository(String area) {
     return noClasses()
@@ -101,7 +115,7 @@ class ArchitectureTest {
         .should()
         .dependOnClassesThat()
         .resideInAnyPackage(
-            java.util.stream.Stream.of("common", "content", "cookie", "notification")
+            java.util.stream.Stream.of("common", "content", "cookie", "notification", "stat")
                 .filter(other -> !other.equals(area))
                 .map(other -> ROOT + "." + other + ".repository..")
                 .toArray(String[]::new))
@@ -116,7 +130,7 @@ class ArchitectureTest {
         .should()
         .dependOnClassesThat()
         .resideInAnyPackage(
-            java.util.stream.Stream.of("common", "content", "cookie", "notification")
+            java.util.stream.Stream.of("common", "content", "cookie", "notification", "stat")
                 .filter(other -> !other.equals(area))
                 .map(other -> ROOT + "." + other + ".domain..")
                 .toArray(String[]::new))

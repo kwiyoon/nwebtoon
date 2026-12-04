@@ -3,9 +3,9 @@
 export const DAILY = { list: 15, detail: 20, view: 30, purchase: 1, charge: 0.1, subscribe: 0.3 };
 const TOTAL = Object.values(DAILY).reduce((a, b) => a + b, 0);
 
-// BASE_RPS: 평시 전체 초당 요청 수. 실서비스 평균(약 770)의 1/50인 15가 기본값이다
-// (서버 한 대 기준 한계가 초당 80~100건이라, 평시는 여유 있게 버티고 23시 최고점 약 230건은 한계를 넘는 크기)
-export const BASE_RPS = Number(__ENV.BASE_RPS || 15);
+// BASE_RPS: 평시 전체 초당 요청 수. 실서비스 평균(약 770)의 1/10인 80이 기본값이다
+// (서버 한 대에서 잰 한계가 약 700 RPS라, 평시는 여유 있게 버티고 23시 최고점 약 1,050 RPS는 한계의 약 1.5배)
+export const BASE_RPS = Number(__ENV.BASE_RPS || 80);
 
 // API별 평시 초당 요청 수 (최소 1)
 export function rate(api) {

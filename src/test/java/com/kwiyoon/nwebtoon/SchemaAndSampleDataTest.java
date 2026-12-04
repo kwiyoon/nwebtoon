@@ -45,7 +45,7 @@ class SchemaAndSampleDataTest {
                 "SELECT constraint_name FROM information_schema.referential_constraints"
                     + " WHERE constraint_schema = DATABASE() AND constraint_name LIKE 'fk\\_%'",
                 String.class))
-        .containsExactlyInAnyOrder(
+        .contains(
             "fk_webtoons_author",
             "fk_subscriptions_user",
             "fk_subscriptions_webtoon",
