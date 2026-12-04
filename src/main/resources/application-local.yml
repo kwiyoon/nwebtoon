@@ -1,0 +1,8 @@
+# 로컬 개발용: 개발 전용 DB(mysql-dev)에 붙어, 마이그레이션 후 샘플 데이터(db/sample)를 넣는다 (중복 삽입은 무시)
+# 개발 전용 DB는 휘발성이라 지워져도 된다. 부하 테스트용 DB(mysql)에는 절대 붙지 않는다 (DB_URL을 무시)
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:${MYSQL_DEV_PORT:3308}/nwebtoon_dev?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true
+  flyway:
+    # 스키마 마이그레이션 + 샘플 데이터 (샘플은 local·test 프로필에서만)
+    locations: classpath:db/migration,classpath:db/sample
