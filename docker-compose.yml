@@ -86,9 +86,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      # Redis가 죽어도 앱은 DB로 답하므로 건강 상태까지 기다리지 않는다
-      redis:
-        condition: service_started
+      # Redis는 앱에 필수가 아니다. Redis 컨테이너가 뜨지 못해도 앱은 DB로 답하며 시작해야 하므로
+      # redis에 대한 depends_on은 두지 않는다
     cpus: 2.0
     mem_limit: 1g
 
