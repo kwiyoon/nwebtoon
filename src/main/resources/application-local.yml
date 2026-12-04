@@ -6,3 +6,7 @@ spring:
   flyway:
     # 스키마 마이그레이션 + 샘플 데이터 (샘플은 local·test 프로필에서만)
     locations: classpath:db/migration,classpath:db/sample
+nwebtoon:
+  cache:
+    # 개발 DB와 부하 테스트 DB가 같은 Redis 키를 공유하게 되므로 로컬 개발에서는 캐시를 끈다
+    enabled: false
