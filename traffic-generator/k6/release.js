@@ -5,6 +5,8 @@
 import { rate, BURST_FACTOR, TOP_SHARE } from './lib/mix.js';
 import * as api from './lib/api.js';
 
+// 시나리오별 가상 사용자 상한 (k6 메모리 보호). 장비 메모리에 맞춰 MAX_VUS로 바꾼다
+const VU_CAP = Number(__ENV.MAX_VUS || 250);
 const BURST_MINUTES = Number(__ENV.BURST_MINUTES || 10);
 const AFTER_MINUTES = Number(__ENV.AFTER_MINUTES || 2);
 
@@ -23,8 +25,10 @@ const ramp = (fn, api_, factor) => ({
   exec: fn,
   startRate: rate(api_),
   timeUnit: '1s',
-  preAllocatedVUs: Math.max(10, rate(api_) * factor * 2),
-  maxVUs: Math.max(100, rate(api_) * factor * 20),
+  // 가상 사용자 상한: 서버가 무너져 응답이 늦어지면 k6가 사용자를 끝없이 늘려 메모리가 바닥난다.
+  // 상한을 넘는 요청은 보내지 못한 요청(dropped)으로 세고, 그 수 자체를 "감당 못 한 양"으로 기록한다
+  preAllocatedVUs: Math.max(5, Math.ceil(rate(api_) * factor * 0.5)),
+  maxVUs: Math.max(10, Math.min(VU_CAP, rate(api_) * factor * 2)),
   stages: [
     { target: rate(api_), duration: `${preSeconds}s` },
     { target: rate(api_) * factor, duration: '5s' },

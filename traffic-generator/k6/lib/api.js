@@ -35,7 +35,9 @@ const randomReader = () => {
   const [lo, hi] = targets.readerIdRange;
   return lo + Math.floor(Math.random() * (hi - lo + 1));
 };
-const headers = (userId) => ({ headers: { 'X-User-Id': String(userId) } });
+// 요청 시간 초과 10초: 무너진 서버를 끝없이 기다리며 가상 사용자가 쌓이지 않게 한다
+const TIMEOUT = __ENV.HTTP_TIMEOUT || '10s';
+const headers = (userId) => ({ headers: { 'X-User-Id': String(userId) }, timeout: TIMEOUT });
 
 // 정상 응답 범위: 403(유료 미구매), 409(잔액 부족)는 업무상 정상 응답이라 실패로 세지 않는다
 const ok = (res, allowed) => check(res, { 'status ok': (r) => allowed.includes(r.status) });
@@ -90,6 +92,7 @@ export function charge() {
         'Content-Type': 'application/json',
         'Idempotency-Key': crypto.randomUUID(),
       },
+      timeout: TIMEOUT,
       tags: { name: 'POST /cookies/charges' },
     },
   );

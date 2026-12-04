@@ -4,7 +4,7 @@
 import { DAILY } from './lib/mix.js';
 import * as api from './lib/api.js';
 
-const STEPS = (__ENV.STEPS || '10,20,30,40,60,80,100,130,160,200').split(',').map(Number);
+const STEPS = (__ENV.STEPS || '10,20,30,40,60,80,100,130,160,200').split(',').filter(Boolean).map(Number);
 const HOLD = __ENV.HOLD || '1m';
 
 const stages = [];
@@ -21,7 +21,8 @@ export const options = {
       startRate: STEPS[0],
       timeUnit: '1s',
       preAllocatedVUs: 50,
-      maxVUs: Math.max(200, STEPS[STEPS.length - 1] * 10),
+      // 가상 사용자 상한 (k6 메모리 보호). 장비 메모리에 맞춰 MAX_VUS로 바꾼다
+      maxVUs: Number(__ENV.MAX_VUS || Math.max(200, STEPS[STEPS.length - 1] * 10)),
       stages,
     },
   },

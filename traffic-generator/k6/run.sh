@@ -28,11 +28,14 @@ docker run --rm --network "$NETWORK" \
   -e BASE_RPS="${BASE_RPS:-15}" -e DURATION="${DURATION:-5m}" \
   -e BURST_FACTOR="${BURST_FACTOR:-15}" -e TOP_SHARE="${TOP_SHARE:-0.6}" \
   -e BURST_MINUTES="${BURST_MINUTES:-10}" -e AFTER_MINUTES="${AFTER_MINUTES:-2}" \
+  -e STEPS="${STEPS:-}" -e HOLD="${HOLD:-1m}" -e MAX_VUS="${MAX_VUS:-}" \
   -e K6_PROMETHEUS_RW_SERVER_URL="${K6_PROMETHEUS_RW_SERVER_URL:-http://prometheus:9090/api/v1/write}" \
   -e K6_PROMETHEUS_RW_TREND_STATS="p(95),p(99),avg" \
   -e TZ=Asia/Seoul \
   "$K6_IMAGE" run -o experimental-prometheus-rw --tag testid="$STAMP-$SCENARIO" \
-  --summary-export /out/summary.json "/scripts/$SCENARIO.js" 2>&1 | tee "$RUN_DIR/k6.log"
+  --summary-export /out/summary.json "/scripts/$SCENARIO.js" 2>&1 | tee "$RUN_DIR/k6.log" || true
+# k6는 임계값을 넘거나 스스로 멈추면 0이 아닌 값으로 끝난다 (용량 시나리오는 정상적으로 멈춘다). 요약은 그대로 남긴다
+[ -f "$RUN_DIR/summary.json" ] || { echo "summary.json 이 없다. k6.log 확인"; exit 1; }
 
 python3 "$K6_DIR/summarize.py" "$RUN_DIR" "$SCENARIO" "${BASE_RPS:-15}" "$NOTE" | tee "$RUN_DIR/summary-row.md"
 if [ -n "${SUMMARY_FILE:-}" ]; then
