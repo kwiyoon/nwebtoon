@@ -1,27 +1,51 @@
 package com.kwiyoon.nwebtoon.content.cache;
 
 import com.kwiyoon.nwebtoon.common.cache.RedisCacheClient;
+import com.kwiyoon.nwebtoon.common.cache.TwoLevelCache;
+import com.kwiyoon.nwebtoon.common.cache.TwoLevelCacheFactory;
+import com.kwiyoon.nwebtoon.content.service.ContentCacheLoader;
 import java.time.Duration;
-import java.util.function.Supplier;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** 회차 이미지 목록 캐시. 키는 회차 번호(ID). */
+/** 회차 이미지 목록 캐시. 키는 회차 번호(ID). 앱 메모리 → Redis → DB 순으로 찾는다. */
 @Component
-@RequiredArgsConstructor
 public class EpisodeImagesCache {
 
   static final String NAME = "episode-images";
   // 회차 수정이 삭제 실패와 상관없이 1분 안에 보이도록 다른 캐시와 같은 50초로 둔다
   private static final Duration TTL = Duration.ofSeconds(50);
+  // 회차 하나당 이미지 수십 개 URL이라 작품 캐시보다 키가 많다. 인기 회차가 몰리므로 5천 개면 충분하다
+  private static final int LOCAL_MAX_SIZE = 5_000;
 
   private final RedisCacheClient client;
+  private final TwoLevelCache<Long, CachedEpisodeImages> local;
 
-  public CachedEpisodeImages get(Long episodeId, Supplier<CachedEpisodeImages> loader) {
-    return client.get(NAME, String.valueOf(episodeId), CachedEpisodeImages.class, TTL, loader);
+  public EpisodeImagesCache(
+      RedisCacheClient client, TwoLevelCacheFactory factory, ContentCacheLoader loader) {
+    this.client = client;
+    this.local =
+        factory.create(
+            NAME,
+            CachedEpisodeImages.class,
+            String::valueOf,
+            TTL,
+            loader::loadEpisodeImages,
+            LOCAL_MAX_SIZE);
   }
 
+  public CachedEpisodeImages get(Long episodeId) {
+    return local.get(episodeId);
+  }
+
+  /** Redis를 먼저 지우고 이 서버의 앞단을 지운다. 순서가 반대면 그 사이에 앞단이 Redis의 옛 값을 다시 가져올 수 있다. */
   public boolean evict(Long episodeId) {
-    return client.evict(NAME, String.valueOf(episodeId));
+    boolean evicted = client.evict(NAME, String.valueOf(episodeId));
+    local.invalidate(episodeId);
+    return evicted;
+  }
+
+  /** 이 서버의 앞단만 모두 비운다. 테스트 사이에 값이 남지 않게 하는 용도다. */
+  public void invalidateAllLocal() {
+    local.invalidateAll();
   }
 }

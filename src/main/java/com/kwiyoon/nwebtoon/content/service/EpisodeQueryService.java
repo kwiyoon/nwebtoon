@@ -23,7 +23,6 @@ public class EpisodeQueryService {
   private final EpisodePassRepository episodePassRepository;
   private final WebtoonEpisodesCache webtoonEpisodesCache;
   private final EpisodeImagesCache episodeImagesCache;
-  private final ContentCacheLoader cacheLoader;
   private final Clock clock;
 
   /**
@@ -32,8 +31,7 @@ public class EpisodeQueryService {
    */
   public EpisodeViewResponse view(Long webtoonId, int episodeNo, Long userId) {
     LocalDateTime now = LocalDateTime.now(clock);
-    CachedWebtoonEpisodes cached =
-        webtoonEpisodesCache.get(webtoonId, () -> cacheLoader.loadWebtoonEpisodes(webtoonId));
+    CachedWebtoonEpisodes cached = webtoonEpisodesCache.get(webtoonId);
     if (cached == null) {
       throw ApiException.notFound("WEBTOON_NOT_FOUND", "작품을 찾을 수 없습니다");
     }
@@ -60,8 +58,7 @@ public class EpisodeQueryService {
       }
     }
 
-    CachedEpisodeImages images =
-        episodeImagesCache.get(episode.id(), () -> cacheLoader.loadEpisodeImages(episode.id()));
+    CachedEpisodeImages images = episodeImagesCache.get(episode.id());
     if (images == null) {
       throw ApiException.notFound("EPISODE_NOT_FOUND", "회차를 찾을 수 없습니다");
     }

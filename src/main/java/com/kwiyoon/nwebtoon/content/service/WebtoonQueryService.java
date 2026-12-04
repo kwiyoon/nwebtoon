@@ -39,7 +39,6 @@ public class WebtoonQueryService {
   private final ViewCountService viewCountService;
   private final WeekdayWebtoonsCache weekdayWebtoonsCache;
   private final WebtoonEpisodesCache webtoonEpisodesCache;
-  private final ContentCacheLoader cacheLoader;
   private final WebtoonUserStateReader userStateReader;
   private final Clock clock;
 
@@ -52,8 +51,7 @@ public class WebtoonQueryService {
     // 같은 "지금"에서 오늘 시작을 계산해, 두 번 읽는 사이 자정이 지나도 기준이 어긋나지 않게 한다
     LocalDateTime todayStart = now.toLocalDate().atStartOfDay();
 
-    CachedWeekdayWebtoons cached =
-        weekdayWebtoonsCache.get(weekday, () -> cacheLoader.loadWeekdayWebtoons(weekday));
+    CachedWeekdayWebtoons cached = weekdayWebtoonsCache.get(weekday);
 
     // 공개 시각이 지난 회차까지 반영한 최근 공개 시각을 작품마다 한 번만 계산한다
     Map<Long, LocalDateTime> lastOpenAt = new HashMap<>();
@@ -101,8 +99,7 @@ public class WebtoonQueryService {
       throw ApiException.badRequest("page가 너무 큽니다");
     }
     LocalDateTime now = LocalDateTime.now(clock);
-    CachedWebtoonEpisodes cached =
-        webtoonEpisodesCache.get(webtoonId, () -> cacheLoader.loadWebtoonEpisodes(webtoonId));
+    CachedWebtoonEpisodes cached = webtoonEpisodesCache.get(webtoonId);
     if (cached == null) {
       throw ApiException.notFound("WEBTOON_NOT_FOUND", "작품을 찾을 수 없습니다");
     }

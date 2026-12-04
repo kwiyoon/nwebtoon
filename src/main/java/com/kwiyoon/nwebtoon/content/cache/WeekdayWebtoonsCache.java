@@ -1,27 +1,51 @@
 package com.kwiyoon.nwebtoon.content.cache;
 
 import com.kwiyoon.nwebtoon.common.cache.RedisCacheClient;
+import com.kwiyoon.nwebtoon.common.cache.TwoLevelCache;
+import com.kwiyoon.nwebtoon.common.cache.TwoLevelCacheFactory;
 import com.kwiyoon.nwebtoon.content.domain.Weekday;
+import com.kwiyoon.nwebtoon.content.service.ContentCacheLoader;
 import java.time.Duration;
-import java.util.function.Supplier;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** 요일별 작품 목록 캐시. 키는 요일. */
+/** 요일별 작품 목록 캐시. 키는 요일. 앱 메모리 → Redis → DB 순으로 찾는다. */
 @Component
-@RequiredArgsConstructor
 public class WeekdayWebtoonsCache {
 
   static final String NAME = "weekday-webtoons";
   private static final Duration TTL = Duration.ofSeconds(50);
+  // 키가 요일 7개뿐이다
+  private static final int LOCAL_MAX_SIZE = 7;
 
   private final RedisCacheClient client;
+  private final TwoLevelCache<Weekday, CachedWeekdayWebtoons> local;
 
-  public CachedWeekdayWebtoons get(Weekday weekday, Supplier<CachedWeekdayWebtoons> loader) {
-    return client.get(NAME, weekday.name(), CachedWeekdayWebtoons.class, TTL, loader);
+  public WeekdayWebtoonsCache(
+      RedisCacheClient client, TwoLevelCacheFactory factory, ContentCacheLoader loader) {
+    this.client = client;
+    this.local =
+        factory.create(
+            NAME,
+            CachedWeekdayWebtoons.class,
+            Weekday::name,
+            TTL,
+            loader::loadWeekdayWebtoons,
+            LOCAL_MAX_SIZE);
   }
 
+  public CachedWeekdayWebtoons get(Weekday weekday) {
+    return local.get(weekday);
+  }
+
+  /** Redis를 먼저 지우고 이 서버의 앞단을 지운다. 순서가 반대면 그 사이에 앞단이 Redis의 옛 값을 다시 가져올 수 있다. */
   public boolean evict(Weekday weekday) {
-    return client.evict(NAME, weekday.name());
+    boolean evicted = client.evict(NAME, weekday.name());
+    local.invalidate(weekday);
+    return evicted;
+  }
+
+  /** 이 서버의 앞단만 모두 비운다. 테스트 사이에 값이 남지 않게 하는 용도다. */
+  public void invalidateAllLocal() {
+    local.invalidateAll();
   }
 }

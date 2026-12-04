@@ -16,13 +16,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.kwiyoon.nwebtoon.TestcontainersConfiguration;
 import com.kwiyoon.nwebtoon.content.cache.ContentCacheEvictor;
+import com.kwiyoon.nwebtoon.content.cache.EpisodeImagesCache;
+import com.kwiyoon.nwebtoon.content.cache.WebtoonEpisodesCache;
+import com.kwiyoon.nwebtoon.content.cache.WeekdayWebtoonsCache;
 import com.kwiyoon.nwebtoon.content.service.ContentCacheLoader;
 import com.kwiyoon.nwebtoon.support.MutableClock;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.EntityManagerFactory;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
@@ -95,6 +105,9 @@ class ReadCacheTest {
   @Autowired MutableClock clock;
   @Autowired EntityManagerFactory entityManagerFactory;
   @Autowired ContentCacheEvictor evictor;
+  @Autowired WebtoonEpisodesCache webtoonEpisodesCache;
+  @Autowired EpisodeImagesCache episodeImagesCache;
+  @Autowired WeekdayWebtoonsCache weekdayWebtoonsCache;
   @Autowired MeterRegistry meterRegistry;
   @MockitoSpyBean ContentCacheLoader loader;
   @MockitoSpyBean StringRedisTemplate spiedRedis;
@@ -104,6 +117,7 @@ class ReadCacheTest {
     // 앞 테스트에서 예약된 삭제가 이 테스트로 새어 들어오지 않게 비운다
     evictor.cancelPending();
     flushRedis();
+    clearLocalCaches();
     clock.setTo(BASE);
     insertEpisode(7101, 11, BASE.minusDays(2), BASE.plusHours(1), 2);
     insertEpisode(7102, 12, BASE.plusMinutes(10), BASE.plusMinutes(10), 0);
@@ -122,6 +136,14 @@ class ReadCacheTest {
     clock.reset();
     evictor.cancelPending();
     flushRedis();
+    clearLocalCaches();
+  }
+
+  // 앱 메모리 앞단은 Redis를 비워도 남으므로 테스트 사이에 함께 비운다
+  private void clearLocalCaches() {
+    webtoonEpisodesCache.invalidateAllLocal();
+    episodeImagesCache.invalidateAllLocal();
+    weekdayWebtoonsCache.invalidateAllLocal();
   }
 
   private void flushRedis() {
@@ -418,6 +440,50 @@ class ReadCacheTest {
         .andExpect(status().isOk());
     // 작품·회차 정보는 계속 캐시에서 답했다
     verify(loader, times(1)).loadWebtoonEpisodes(102L);
+  }
+
+  @Test
+  @DisplayName("[#19-AC6] 같은 작품·회차를 동시에 처음 조회해도 DB 읽기는 서버 안에서 한 번만 일어난다")
+  void concurrentFirstRequestsHitDbOnce() throws Exception {
+    clock.setTo(BASE.plusHours(2));
+    int threads = 20;
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    CountDownLatch go = new CountDownLatch(1);
+    try {
+      List<Future<?>> results = new ArrayList<>();
+      for (int i = 0; i < threads; i++) {
+        results.add(
+            pool.submit(() -> {
+              go.await();
+              view(11).andExpect(status().isOk());
+              return null;
+            }));
+      }
+      go.countDown();
+      for (Future<?> result : results) {
+        result.get(20, TimeUnit.SECONDS);
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    verify(loader, times(1)).loadWebtoonEpisodes(102L);
+    verify(loader, times(1)).loadEpisodeImages(7101L);
+  }
+
+  @Test
+  @DisplayName("[#19-AC4] 회차를 수정하면 Redis와 함께 이 서버의 앱 메모리 캐시도 지워진다")
+  void updateAlsoClearsLocalLayer() throws Exception {
+    clock.setTo(BASE.plusHours(2));
+    detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("11화"));
+    // 앱 메모리에 있는 값은 Redis만 지워서는 사라지지 않으므로, 이 서버의 앞단까지 지워졌는지 바로 확인한다
+    mvc.perform(
+            patch("/api/v1/webtoons/102/episodes/11")
+                .header("X-User-Id", 9002)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"고친 제목\"}"))
+        .andExpect(status().isOk());
+    // 5초 만료를 기다리지 않고 바로 새 제목이 보여야 한다
+    detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("고친 제목"));
   }
 
   @Test
