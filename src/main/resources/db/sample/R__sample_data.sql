@@ -66,3 +66,7 @@ INSERT IGNORE INTO cookie_wallets (user_id, balance, updated_at) VALUES
   (2005, 0, NOW());
 INSERT IGNORE INTO cookie_histories (id, user_id, type, amount, episode_id, idempotency_key, created_at) VALUES
   (1, 2001, 'CHARGE', 10, NULL, '00000000-0000-0000-0000-000000000001', NOW());
+
+-- 작품의 관심 등록자 수를 실제 관심 행 수에 맞춘다
+UPDATE webtoons w
+SET w.subscriber_count = (SELECT COUNT(*) FROM subscriptions s WHERE s.webtoon_id = w.id);

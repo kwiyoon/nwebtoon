@@ -71,6 +71,7 @@ class NewEpisodeNotificationTest {
         "INSERT INTO subscriptions (user_id, webtoon_id, created_at) VALUES (2001, 102, ?), (2002, 102, ?)",
         OPEN.minusDays(2),
         OPEN.plusSeconds(1));
+    syncSubscriberCount();
   }
 
   @AfterEach
@@ -79,7 +80,15 @@ class NewEpisodeNotificationTest {
     jdbc.update("DELETE FROM subscriptions WHERE webtoon_id = 102");
     jdbc.update("DELETE FROM episode_images WHERE episode_id = 7001");
     jdbc.update("DELETE FROM episodes WHERE id = 7001");
+    syncSubscriberCount();
     clock.reset();
+  }
+
+  /** 관심 행을 직접 넣고 지운 뒤 작품의 관심 등록자 수 칸을 실제 행 수에 맞춘다. */
+  private void syncSubscriberCount() {
+    jdbc.update(
+        "UPDATE webtoons SET subscriber_count ="
+            + " (SELECT COUNT(*) FROM subscriptions WHERE webtoon_id = 102) WHERE id = 102");
   }
 
   private int count(String sql, Object... args) {
@@ -251,6 +260,7 @@ class NewEpisodeNotificationTest {
   void concurrentUnsubscribe() throws Exception {
     jdbc.update(
         "INSERT INTO subscriptions (user_id, webtoon_id, created_at) VALUES (2005, 102, ?)", OPEN);
+    syncSubscriberCount();
     java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
     java.util.concurrent.ExecutorService pool =
         java.util.concurrent.Executors.newFixedThreadPool(4);

@@ -13,7 +13,6 @@ import com.kwiyoon.nwebtoon.content.repository.EpisodePassRepository;
 import com.kwiyoon.nwebtoon.content.repository.EpisodeRepository;
 import com.kwiyoon.nwebtoon.content.repository.EpisodeRepository.LastOpen;
 import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository;
-import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository.SubscriberCount;
 import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -40,7 +39,7 @@ public class WebtoonQueryService {
   private final UserQueryService userQueryService;
   private final Clock clock;
 
-  /** 요일별 작품 목록. 관심 수·최근 공개 시각·작가 이름은 작품 수와 무관하게 한 번씩 모아서 조회한다. */
+  /** 요일별 작품 목록. 관심 등록자 수는 작품의 칸을 읽고, 최근 공개 시각·작가 이름은 작품 수와 무관하게 한 번씩 모아서 조회한다. */
   @Transactional(readOnly = true)
   public WebtoonListResponse listByWeekday(Weekday weekday, WebtoonSort sort) {
     LocalDateTime now = LocalDateTime.now(clock);
@@ -53,11 +52,6 @@ public class WebtoonQueryService {
       return new WebtoonListResponse(weekday, List.of());
     }
 
-    Map<Long, Long> subscriberCounts =
-        subscriptionRepository.countByWebtoonIds(ids).stream()
-            .collect(
-                Collectors.toMap(
-                    SubscriberCount::getWebtoonId, SubscriberCount::getSubscriberCount));
     Map<Long, LocalDateTime> lastOpenAt =
         episodeRepository.findLastOpenAt(ids, now).stream()
             .collect(Collectors.toMap(LastOpen::getWebtoonId, LastOpen::getLastOpenAt));
@@ -66,9 +60,7 @@ public class WebtoonQueryService {
 
     Comparator<Webtoon> order =
         switch (sort) {
-          case POPULAR ->
-              Comparator.comparingLong((Webtoon w) -> subscriberCounts.getOrDefault(w.getId(), 0L))
-                  .reversed();
+          case POPULAR -> Comparator.comparingLong(Webtoon::getSubscriberCount).reversed();
           case UPDATE ->
               Comparator.comparing(
                   (Webtoon w) -> lastOpenAt.get(w.getId()),
@@ -85,7 +77,7 @@ public class WebtoonQueryService {
                   w.getTitle(),
                   authorNames.get(w.getAuthorId()),
                   ImageResponse.from(w.getThumbnail()),
-                  subscriberCounts.getOrDefault(w.getId(), 0L),
+                  w.getSubscriberCount(),
                   last != null && !last.isBefore(todayStart));
             })
             .toList();
@@ -143,7 +135,7 @@ public class WebtoonQueryService {
             author,
             webtoon.getWeekday(),
             webtoon.getDescription(),
-            subscriptionRepository.countByWebtoonId(webtoonId),
+            webtoon.getSubscriberCount(),
             subscriptionRepository.existsByUserIdAndWebtoonId(userId, webtoonId));
 
     return new WebtoonDetailResponse(
