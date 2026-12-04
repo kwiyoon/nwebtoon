@@ -21,6 +21,16 @@ public class RedisCacheClient {
 
   private static final String METRIC = "nwebtoon.cache.requests";
 
+  private static final long WARN_INTERVAL_NANOS = Duration.ofSeconds(1).toNanos();
+  // Redis가 실패한 직후 이 시간 동안은 DB로 읽은 값을 Redis에 담지 않는다
+  private static final long SKIP_SET_NANOS = Duration.ofSeconds(1).toNanos();
+
+  private final WarnThrottle getWarn = new WarnThrottle(WARN_INTERVAL_NANOS);
+  private final WarnThrottle setWarn = new WarnThrottle(WARN_INTERVAL_NANOS);
+  private final WarnThrottle evictWarn = new WarnThrottle(WARN_INTERVAL_NANOS);
+  // 마지막으로 Redis 호출이 실패한 시각(nanoTime). 0이면 아직 없다
+  private volatile long lastFailureNanos;
+
   private final StringRedisTemplate redis;
   private final JsonMapper jsonMapper;
   private final MeterRegistry meterRegistry;
@@ -58,12 +68,17 @@ public class RedisCacheClient {
         json = redis.opsForValue().get(redisKey);
       } catch (RuntimeException e) {
         count(cacheName, "error", path);
+        markFailure();
         if (path.warmup()) {
           throw new CacheUnavailableException("Redis 조회 실패: key=" + redisKey, e);
         }
-        log.warn("Redis 조회 실패, DB로 대신 답합니다: key={}, 원인={}", redisKey, e.toString());
+        if (getWarn.tryAcquire()) {
+          log.warn("Redis 조회 실패, DB로 대신 답합니다: key={}, 원인={}", redisKey, e.toString());
+        }
         return loader.get();
       }
+      // 조회가 성공했으니 Redis가 돌아온 것으로 본다
+      lastFailureNanos = 0;
       if (json != null) {
         try {
           T cached = jsonMapper.readValue(json, type);
@@ -78,7 +93,7 @@ public class RedisCacheClient {
     // 강제로 다시 읽는 미리 채우기는 miss가 아니라 refill로 센다 (웜업으로 채운 키 수)
     count(cacheName, path.force() ? "refill" : "miss", path);
     T loaded = loader.get();
-    if (loaded != null) {
+    if (loaded != null && !recentlyFailed(path)) {
       try {
         redis
             .opsForValue()
@@ -87,11 +102,14 @@ public class RedisCacheClient {
                 jsonMapper.writeValueAsString(loaded),
                 CacheTtl.resolve(baseTtl, ttlJitterEnabled));
       } catch (RuntimeException e) {
+        markFailure();
         if (path.warmup()) {
           count(cacheName, "error", path);
           throw new CacheUnavailableException("Redis 저장 실패: key=" + redisKey, e);
         }
-        log.warn("Redis 저장 실패, 담지 않고 답합니다: key={}, 원인={}", redisKey, e.toString());
+        if (setWarn.tryAcquire()) {
+          log.warn("Redis 저장 실패, 담지 않고 답합니다: key={}, 원인={}", redisKey, e.toString());
+        }
       }
     }
     return loaded;
@@ -111,9 +129,22 @@ public class RedisCacheClient {
       return true;
     } catch (RuntimeException e) {
       count(cacheName, "evict_error", LoadPath.REQUEST);
-      log.warn("Redis 삭제 실패, 만료 시간에 맡깁니다: key={}, 원인={}", redisKey, e.toString());
+      markFailure();
+      if (evictWarn.tryAcquire()) {
+        log.warn("Redis 삭제 실패, 만료 시간에 맡깁니다: key={}, 원인={}", redisKey, e.toString());
+      }
       return false;
     }
+  }
+
+  private void markFailure() {
+    lastFailureNanos = System.nanoTime();
+  }
+
+  // Redis가 방금 실패했으면 요청 경로에서는 값을 담지 않는다 (끊긴 동안 쓰기가 쌓이지 않게). 미리 채우기는 실패를 알려야 하므로 그대로 시도한다
+  private boolean recentlyFailed(LoadPath path) {
+    long last = lastFailureNanos;
+    return !path.warmup() && last != 0 && System.nanoTime() - last < SKIP_SET_NANOS;
   }
 
   // path: 요청이 직접 불러온 것(request)과 앞단이 뒤에서 갱신한 것(refresh)을 가른다
