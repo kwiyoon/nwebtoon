@@ -86,8 +86,9 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      # Redis가 죽어도 앱은 DB로 답하므로 건강 상태까지 기다리지 않는다
       redis:
-        condition: service_healthy
+        condition: service_started
     cpus: 2.0
     mem_limit: 1g
 
