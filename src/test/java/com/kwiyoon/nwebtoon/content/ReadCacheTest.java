@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,8 +15,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.kwiyoon.nwebtoon.TestcontainersConfiguration;
+import com.kwiyoon.nwebtoon.content.cache.ContentCacheEvictor;
 import com.kwiyoon.nwebtoon.content.service.ContentCacheLoader;
 import com.kwiyoon.nwebtoon.support.MutableClock;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.EntityManagerFactory;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -57,6 +60,7 @@ import org.testcontainers.containers.GenericContainer;
     properties = {
       "nwebtoon.cache.enabled=true",
       "nwebtoon.cache.second-evict-delay=400ms",
+      "nwebtoon.cache.evict-retry-interval=200ms",
       "spring.jpa.properties.hibernate.generate_statistics=true"
     })
 class ReadCacheTest {
@@ -90,10 +94,15 @@ class ReadCacheTest {
   @Autowired StringRedisTemplate redis;
   @Autowired MutableClock clock;
   @Autowired EntityManagerFactory entityManagerFactory;
+  @Autowired ContentCacheEvictor evictor;
+  @Autowired MeterRegistry meterRegistry;
   @MockitoSpyBean ContentCacheLoader loader;
+  @MockitoSpyBean StringRedisTemplate spiedRedis;
 
   @BeforeEach
   void setUp() {
+    // 앞 테스트에서 예약된 삭제가 이 테스트로 새어 들어오지 않게 비운다
+    evictor.cancelPending();
     flushRedis();
     clock.setTo(BASE);
     insertEpisode(7101, 11, BASE.minusDays(2), BASE.plusHours(1), 2);
@@ -111,6 +120,7 @@ class ReadCacheTest {
     jdbc.update("UPDATE cookie_wallets SET balance = 0 WHERE user_id = 2003");
     jdbc.update("UPDATE webtoons SET subscriber_count = 0 WHERE id = 102");
     clock.reset();
+    evictor.cancelPending();
     flushRedis();
   }
 
@@ -281,9 +291,11 @@ class ReadCacheTest {
             patch("/api/v1/webtoons/102/episodes/11")
                 .header("X-User-Id", 9002)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"title\":\"고친 제목\"}"))
+                .content(
+                    "{\"title\":\"고친 제목\",\"images\":[{\"url\":\"https://img/new.jpg\",\"width\":5,\"height\":5}]}"))
         .andExpect(status().isOk());
     assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
+    assertThat(redis.hasKey("episode-images:7101")).isFalse();
 
     // 지우기 직전에 옛 값을 읽던 요청이 첫 삭제 뒤에 옛 값을 채운 상황
     redis.opsForValue().set("webtoon-episodes:102", "stale", Duration.ofSeconds(50));
@@ -299,6 +311,68 @@ class ReadCacheTest {
           assertThat(redis.hasKey("weekday-webtoons:TUE")).isFalse();
         });
     detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("고친 제목"));
+  }
+
+  @Test
+  @DisplayName("[#19-AC4] 제목만 수정하면 이미지 캐시는 지우지 않는다")
+  void titleOnlyUpdateKeepsImageKey() throws Exception {
+    clock.setTo(BASE.plusHours(2));
+    detail(2001).andExpect(status().isOk());
+    view(11).andExpect(status().isOk());
+    assertThat(redis.hasKey("episode-images:7101")).isTrue();
+
+    mvc.perform(
+            patch("/api/v1/webtoons/102/episodes/11")
+                .header("X-User-Id", 9002)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"고친 제목\"}"))
+        .andExpect(status().isOk());
+
+    assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
+    // 지연된 두 번째 삭제(400ms)가 지난 뒤에도 이미지 키는 그대로다
+    Thread.sleep(1000);
+    assertThat(redis.hasKey("episode-images:7101")).isTrue();
+  }
+
+  @Test
+  @DisplayName("[#19-AC4] Redis 삭제가 오류로 실패하면 성공할 때까지 다시 시도해 지운다")
+  void evictRetriesUntilRedisAnswers() throws Exception {
+    clock.setTo(BASE.plusHours(2));
+    detail(2001).andExpect(status().isOk());
+    assertThat(redis.hasKey("webtoon-episodes:102")).isTrue();
+    double before =
+        meterRegistry
+            .counter(
+                "nwebtoon.cache.requests", "cache", "webtoon-episodes", "result", "evict_retry")
+            .count();
+
+    // 삭제가 세 번 연속 오류를 내다가 그 뒤부터 정상 동작한다
+    RuntimeException down = new RuntimeException("redis down");
+    doThrow(down)
+        .doThrow(down)
+        .doThrow(down)
+        .doCallRealMethod()
+        .when(spiedRedis)
+        .delete("webtoon-episodes:102");
+
+    mvc.perform(
+            patch("/api/v1/webtoons/102/episodes/11")
+                .header("X-User-Id", 9002)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"고친 제목\"}"))
+        .andExpect(status().isOk());
+
+    // 첫 삭제는 실패해서 옛 값이 남아 있다
+    assertThat(redis.hasKey("webtoon-episodes:102")).isTrue();
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> assertThat(redis.hasKey("webtoon-episodes:102")).isFalse());
+    double after =
+        meterRegistry
+            .counter(
+                "nwebtoon.cache.requests", "cache", "webtoon-episodes", "result", "evict_retry")
+            .count();
+    assertThat(after).isGreaterThan(before);
   }
 
   @Test

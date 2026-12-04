@@ -20,7 +20,7 @@ public class WebtoonEpisodesCache {
     return client.get(NAME, String.valueOf(webtoonId), CachedWebtoonEpisodes.class, TTL, loader);
   }
 
-  public void evict(Long webtoonId) {
-    client.evict(NAME, String.valueOf(webtoonId));
+  public boolean evict(Long webtoonId) {
+    return client.evict(NAME, String.valueOf(webtoonId));
   }
 }

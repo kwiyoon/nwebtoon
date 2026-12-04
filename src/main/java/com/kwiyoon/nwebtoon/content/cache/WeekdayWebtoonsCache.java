@@ -21,7 +21,7 @@ public class WeekdayWebtoonsCache {
     return client.get(NAME, weekday.name(), CachedWeekdayWebtoons.class, TTL, loader);
   }
 
-  public void evict(Weekday weekday) {
-    client.evict(NAME, weekday.name());
+  public boolean evict(Weekday weekday) {
+    return client.evict(NAME, weekday.name());
   }
 }

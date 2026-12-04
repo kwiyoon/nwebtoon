@@ -1,11 +1,12 @@
 package com.kwiyoon.nwebtoon.content.cache;
 
 import com.kwiyoon.nwebtoon.content.domain.Weekday;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -25,23 +26,35 @@ public class ContentCacheEvictor {
   private final WebtoonEpisodesCache webtoonEpisodesCache;
   private final WeekdayWebtoonsCache weekdayWebtoonsCache;
   private final EpisodeImagesCache episodeImagesCache;
+  private final MeterRegistry meterRegistry;
   private final Duration secondEvictDelay;
-  private final ScheduledExecutorService scheduler =
-      Executors.newSingleThreadScheduledExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "cache-second-evict");
-        thread.setDaemon(true);
-        return thread;
-      });
+  private final Duration retryInterval;
+  private final int maxRetries;
+  private final ScheduledThreadPoolExecutor scheduler =
+      new ScheduledThreadPoolExecutor(
+          1,
+          runnable -> {
+            Thread thread = new Thread(runnable, "cache-second-evict");
+            thread.setDaemon(true);
+            return thread;
+          });
 
   public ContentCacheEvictor(
       WebtoonEpisodesCache webtoonEpisodesCache,
       WeekdayWebtoonsCache weekdayWebtoonsCache,
       EpisodeImagesCache episodeImagesCache,
-      @Value("${nwebtoon.cache.second-evict-delay:1s}") Duration secondEvictDelay) {
+      MeterRegistry meterRegistry,
+      @Value("${nwebtoon.cache.second-evict-delay:1s}") Duration secondEvictDelay,
+      @Value("${nwebtoon.cache.evict-retry-interval:1s}") Duration retryInterval,
+      @Value("${nwebtoon.cache.evict-retry-limit:60s}") Duration retryLimit) {
     this.webtoonEpisodesCache = webtoonEpisodesCache;
     this.weekdayWebtoonsCache = weekdayWebtoonsCache;
     this.episodeImagesCache = episodeImagesCache;
+    this.meterRegistry = meterRegistry;
     this.secondEvictDelay = secondEvictDelay;
+    this.retryInterval = retryInterval;
+    this.maxRetries =
+        (int) Math.max(1, retryLimit.toMillis() / Math.max(1, retryInterval.toMillis()));
   }
 
   @PreDestroy
@@ -49,21 +62,22 @@ public class ContentCacheEvictor {
     scheduler.shutdownNow();
   }
 
+  /** 예약돼 있는 두 번째 삭제와 재시도를 모두 취소한다. 테스트 사이에 예약이 새어 나가지 않게 하는 용도다. */
+  public void cancelPending() {
+    scheduler.getQueue().clear();
+  }
+
   /**
    * 그 작품의 회차 캐시와 그 요일의 목록 캐시를 지운다. imagesEpisodeId가 있으면 그 회차의 이미지 캐시도 지운다. 진행 중인 트랜잭션이 없으면 바로 지운다.
-   * 어느 쪽 삭제가 실패해도 경고만 남긴다.
+   * 어느 쪽 삭제가 실패해도 경고만 남기고 다시 시도한다.
    */
   public void evictAfterCommit(Long webtoonId, Weekday weekday, Long imagesEpisodeId) {
     Runnable evict =
         () -> {
-          try {
-            webtoonEpisodesCache.evict(webtoonId);
-            weekdayWebtoonsCache.evict(weekday);
-            if (imagesEpisodeId != null) {
-              episodeImagesCache.evict(imagesEpisodeId);
-            }
-          } catch (RuntimeException e) {
-            log.warn("캐시 삭제 실패, 만료 시간에 맡깁니다: webtoonId={}, 원인={}", webtoonId, e.toString());
+          evictKey(WebtoonEpisodesCache.NAME, () -> webtoonEpisodesCache.evict(webtoonId));
+          evictKey(WeekdayWebtoonsCache.NAME, () -> weekdayWebtoonsCache.evict(weekday));
+          if (imagesEpisodeId != null) {
+            evictKey(EpisodeImagesCache.NAME, () -> episodeImagesCache.evict(imagesEpisodeId));
           }
         };
     Runnable evictTwice =
@@ -86,5 +100,48 @@ public class ContentCacheEvictor {
             evictTwice.run();
           }
         });
+  }
+
+  /**
+   * 키 하나를 지우고, Redis 오류로 못 지웠으면 1초 간격으로 최대 60초까지 요청 스레드 밖에서 다시 시도한다. 지우는 데 성공하면 거기서 멈춘다.
+   *
+   * <p>Redis가 죽어 있는 동안에는 읽기가 어차피 DB로 가므로 옛 값이 보이지 않는다. 하지만 Redis가 살아나는 순간 곧 열릴 회차가 빠진 옛 값이 남아 있으면 안
+   * 되므로, 살아나고 약 1초 안에 그 값이 지워져 있어야 "공개 후 3초" 규칙이 지켜진다.
+   */
+  private void evictKey(String cacheName, BooleanSupplier evict) {
+    if (!tryEvict(cacheName, evict)) {
+      scheduleRetry(cacheName, evict, 1);
+    }
+  }
+
+  private boolean tryEvict(String cacheName, BooleanSupplier evict) {
+    try {
+      return evict.getAsBoolean();
+    } catch (RuntimeException e) {
+      log.warn("캐시 삭제 실패: cache={}, 원인={}", cacheName, e.toString());
+      return false;
+    }
+  }
+
+  private void scheduleRetry(String cacheName, BooleanSupplier evict, int attempt) {
+    try {
+      scheduler.schedule(
+          () -> {
+            meterRegistry
+                .counter("nwebtoon.cache.requests", "cache", cacheName, "result", "evict_retry")
+                .increment();
+            if (!tryEvict(cacheName, evict)) {
+              if (attempt < maxRetries) {
+                scheduleRetry(cacheName, evict, attempt + 1);
+              } else {
+                log.warn("캐시 삭제 재시도를 마칩니다, 만료 시간에 맡깁니다: cache={}", cacheName);
+              }
+            }
+          },
+          retryInterval.toMillis(),
+          TimeUnit.MILLISECONDS);
+    } catch (RuntimeException e) {
+      log.warn("캐시 삭제 재시도 예약 실패: cache={}, 원인={}", cacheName, e.toString());
+    }
   }
 }

@@ -21,7 +21,7 @@ public class EpisodeImagesCache {
     return client.get(NAME, String.valueOf(episodeId), CachedEpisodeImages.class, TTL, loader);
   }
 
-  public void evict(Long episodeId) {
-    client.evict(NAME, String.valueOf(episodeId));
+  public boolean evict(Long episodeId) {
+    return client.evict(NAME, String.valueOf(episodeId));
   }
 }

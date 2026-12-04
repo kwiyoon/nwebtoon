@@ -76,17 +76,22 @@ public class RedisCacheClient {
     return loaded;
   }
 
-  /** 키를 지운다. 실패해도 요청을 막지 않고 경고만 남긴다 (남은 값은 만료 시간에 사라진다). */
-  public void evict(String cacheName, String key) {
+  /**
+   * 키를 지운다. 실패해도 요청을 막지 않고 경고만 남긴다 (남은 값은 만료 시간에 사라진다). 지웠으면(또는 캐시를 껐으면) true, Redis 오류로 못 지웠으면
+   * false를 돌려줘 호출한 쪽이 다시 시도할 수 있게 한다.
+   */
+  public boolean evict(String cacheName, String key) {
     if (!enabled) {
-      return;
+      return true;
     }
     String redisKey = cacheName + ":" + key;
     try {
       redis.delete(redisKey);
+      return true;
     } catch (RuntimeException e) {
       count(cacheName, "evict_error");
       log.warn("Redis 삭제 실패, 만료 시간에 맡깁니다: key={}, 원인={}", redisKey, e.toString());
+      return false;
     }
   }
 
