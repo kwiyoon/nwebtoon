@@ -1381,8 +1381,8 @@
     {
       "id": 30,
       "type": "timeseries",
-      "title": "캐시 적중률 (캐시별)",
-      "description": "적중 / (적중 + 미스). Redis 오류로 DB로 대신 답한 요청은 제외",
+      "title": "캐시 적중률 (캐시별·단계별)",
+      "description": "앱 메모리: 앱 메모리에서 답한 비율. Redis: 앱 메모리에 없어 Redis까지 온 요청 중 Redis가 답한 비율(적중 / (적중 + 미스 + 오류))",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1422,7 +1422,16 @@
             "uid": "prometheus"
           },
           "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=\"hit\"}[1m])) / sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=~\"hit|miss|error\"}[1m]))",
-          "legendFormat": "{{cache}}"
+          "legendFormat": "{{cache}} (Redis)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (cache) (rate(cache_gets_total{application=\"nwebtoon\",result=\"hit\"}[1m])) / sum by (cache) (rate(cache_gets_total{application=\"nwebtoon\",result=~\"hit|miss\"}[1m]))",
+          "legendFormat": "{{cache}} (앱 메모리)"
         }
       ]
     },
