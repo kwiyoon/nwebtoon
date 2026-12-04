@@ -13,4 +13,4 @@ RUN useradd --system --no-create-home app
 COPY --from=build /workspace/build/libs/*-SNAPSHOT.jar app.jar
 USER app
 EXPOSE 8080
-ENTRYPOINT ["java", "-Duser.timezone=Asia/Seoul", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:+HeapDumpOnOutOfMemoryError", "-XX:HeapDumpPath=/tmp", "-Duser.timezone=Asia/Seoul", "-jar", "app.jar"]
