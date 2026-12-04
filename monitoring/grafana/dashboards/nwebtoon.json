@@ -1421,7 +1421,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=\"hit\"}[1m])) / sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=~\"hit|miss\"}[1m]))",
+          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=\"hit\"}[1m])) / sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=~\"hit|miss|error\"}[1m]))",
           "legendFormat": "{{cache}}"
         }
       ]
@@ -1729,6 +1729,54 @@
           },
           "expr": "redis_connected_clients",
           "legendFormat": "clients"
+        }
+      ]
+    },
+    {
+      "id": 37,
+      "type": "timeseries",
+      "title": "DB 우회 요청률",
+      "description": "Redis 조회가 오류를 내 DB로 대신 답한 요청의 초당 수 (캐시별)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 93
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",result=\"error\"}[1m]))",
+          "legendFormat": "{{cache}}"
         }
       ]
     }
