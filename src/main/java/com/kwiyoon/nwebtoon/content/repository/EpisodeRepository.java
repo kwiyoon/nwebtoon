@@ -1,6 +1,7 @@
 package com.kwiyoon.nwebtoon.content.repository;
 
 import com.kwiyoon.nwebtoon.content.domain.Episode;
+import com.kwiyoon.nwebtoon.content.domain.Weekday;
 import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -74,6 +75,23 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
 
   /** 공개 여부와 상관없이 작품의 모든 회차를 회차 번호 순으로 (캐시를 채울 때). */
   List<Episode> findByWebtoon_IdOrderByEpisodeNoAsc(Long webtoonId);
+
+  /**
+   * 공개 시각이 (from, to] 안인 회차의 번호·작품 번호·요일 (캐시 미리 채우기용). 공개 시각 인덱스로 좁힌 뒤 작품 요일만 읽는다. 작품은 기본 키로 한 번씩만
+   * 붙는다.
+   */
+  @Query(
+      "select e.id as episodeId, e.webtoon.id as webtoonId, e.webtoon.weekday as weekday"
+          + " from Episode e where e.openAt > :from and e.openAt <= :to")
+  List<OpeningSoon> findOpeningBetween(LocalDateTime from, LocalDateTime to);
+
+  interface OpeningSoon {
+    Long getEpisodeId();
+
+    Long getWebtoonId();
+
+    Weekday getWeekday();
+  }
 
   interface UpcomingOpen {
     Long getWebtoonId();

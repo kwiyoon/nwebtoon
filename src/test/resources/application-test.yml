@@ -12,3 +12,6 @@ nwebtoon:
   cache:
     # 테스트가 DB를 직접 바꾸므로 기본은 캐시를 끈다 (캐시 테스트만 켠다)
     enabled: false
+    warmup:
+      # 테스트는 미리 채우기를 직접 호출한다
+      enabled: false

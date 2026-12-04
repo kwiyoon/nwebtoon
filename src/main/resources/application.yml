@@ -38,6 +38,13 @@ nwebtoon:
     enabled: ${NWEBTOON_CACHE_ENABLED:true}
     # 커밋 직후 삭제한 뒤 이 시간이 지나 한 번 더 지운다 (그 사이 옛 값을 다시 채운 요청 정리)
     second-evict-delay: ${NWEBTOON_CACHE_SECOND_EVICT_DELAY:1s}
+    # 만료 시간에 ±10% 지터를 준다. 끄면 기준 시간 그대로 (켜고 끈 효과를 재는 용도)
+    ttl-jitter-enabled: ${NWEBTOON_CACHE_TTL_JITTER_ENABLED:true}
+    warmup:
+      # 공개 임박 회차의 캐시를 미리 채우는 스케줄러 스위치
+      enabled: ${NWEBTOON_CACHE_WARMUP_ENABLED:true}
+      # 공개 시각이 지금부터 이 시간 안이면 미리 채운다
+      lead: ${NWEBTOON_CACHE_WARMUP_LEAD:5m}
 
 management:
   health:

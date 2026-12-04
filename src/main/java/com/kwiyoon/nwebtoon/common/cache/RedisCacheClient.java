@@ -25,16 +25,19 @@ public class RedisCacheClient {
   private final JsonMapper jsonMapper;
   private final MeterRegistry meterRegistry;
   private final boolean enabled;
+  private final boolean ttlJitterEnabled;
 
   public RedisCacheClient(
       StringRedisTemplate redis,
       JsonMapper jsonMapper,
       MeterRegistry meterRegistry,
-      @Value("${nwebtoon.cache.enabled:true}") boolean enabled) {
+      @Value("${nwebtoon.cache.enabled:true}") boolean enabled,
+      @Value("${nwebtoon.cache.ttl-jitter-enabled:true}") boolean ttlJitterEnabled) {
     this.redis = redis;
     this.jsonMapper = jsonMapper;
     this.meterRegistry = meterRegistry;
     this.enabled = enabled;
+    this.ttlJitterEnabled = ttlJitterEnabled;
   }
 
   /** 캐시에 있으면 그 값, 없으면 loader 결과를 담고 돌려준다. loader가 null을 주면 담지 않는다. */
@@ -73,7 +76,10 @@ public class RedisCacheClient {
       try {
         redis
             .opsForValue()
-            .set(redisKey, jsonMapper.writeValueAsString(loaded), CacheTtl.resolve(baseTtl));
+            .set(
+                redisKey,
+                jsonMapper.writeValueAsString(loaded),
+                CacheTtl.resolve(baseTtl, ttlJitterEnabled));
       } catch (RuntimeException e) {
         log.warn("Redis 저장 실패, 담지 않고 답합니다: key={}, 원인={}", redisKey, e.toString());
       }

@@ -80,6 +80,8 @@ services:
       REDIS_PORT: 6379
       # 조회 API 캐시를 끄고 켜는 스위치 (기본은 켬)
       NWEBTOON_CACHE_ENABLED: ${NWEBTOON_CACHE_ENABLED:-true}
+      # 캐시 만료 시간 흔들림(지터) 스위치. 켠 것과 끈 것을 비교 측정할 때 쓴다
+      NWEBTOON_CACHE_TTL_JITTER_ENABLED: ${NWEBTOON_CACHE_TTL_JITTER_ENABLED:-true}
     ports:
       - "8080:8080"
     depends_on:
