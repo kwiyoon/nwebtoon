@@ -37,8 +37,9 @@ class SchemaAndSampleDataTest {
   void crossAreaForeignKeysExist() {
     assertThat(
             jdbc.queryForObject(
-                "SELECT MAX(version) FROM flyway_schema_history WHERE success = 1", String.class))
-        .isEqualTo("2");
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '2' AND success = 1",
+                Integer.class))
+        .isOne();
     assertThat(
             jdbc.queryForList(
                 "SELECT constraint_name FROM information_schema.referential_constraints"
@@ -55,6 +56,28 @@ class SchemaAndSampleDataTest {
             "fk_cookie_wallets_user",
             "fk_cookie_histories_user",
             "fk_cookie_histories_episode");
+  }
+
+  @Test
+  @DisplayName("[#12-AC1] 조회 성능용 인덱스가 마이그레이션으로 추가되고, 중복된 FK 단독 인덱스는 없다")
+  void queryIndexesExist() {
+    assertThat(
+            jdbc.queryForList(
+                "SELECT CONCAT(table_name, '.', index_name, '(',"
+                    + " GROUP_CONCAT(column_name ORDER BY seq_in_index), ')')"
+                    + " FROM information_schema.statistics WHERE table_schema = DATABASE()"
+                    + " AND index_name LIKE 'idx\\_%' GROUP BY table_name, index_name",
+                String.class))
+        .containsExactlyInAnyOrder(
+            "episodes.idx_episodes_webtoon_open_at(webtoon_id,open_at)",
+            "episodes.idx_episodes_notified_open_at(notified_at,open_at)",
+            "subscriptions.idx_subscriptions_webtoon_user_created(webtoon_id,user_id,created_at)");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE()"
+                    + " AND index_name = 'fk_subscriptions_webtoon'",
+                Integer.class))
+        .isZero();
   }
 
   @Test
