@@ -1,0 +1,96 @@
+package com.kwiyoon.nwebtoon.common.cache;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
+import java.util.function.Supplier;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Redis에 JSON 문자열로 값을 두는 읽기 캐시. 캐시마다 값 타입이 정해져 있어 타입 정보는 저장하지 않는다.
+ *
+ * <p>Redis 호출이 실패하면(시간 초과·연결 실패·값 해석 실패) 경고만 남기고 불러오기 함수(DB)로 대신 답한다. 불러오기 함수의 예외는 그대로 올린다. 캐시를 끄면
+ * 항상 불러오기 함수만 부른다.
+ */
+@Slf4j
+@Component
+public class RedisCacheClient {
+
+  private static final String METRIC = "nwebtoon.cache.requests";
+
+  private final StringRedisTemplate redis;
+  private final JsonMapper jsonMapper;
+  private final MeterRegistry meterRegistry;
+  private final boolean enabled;
+
+  public RedisCacheClient(
+      StringRedisTemplate redis,
+      JsonMapper jsonMapper,
+      MeterRegistry meterRegistry,
+      @Value("${nwebtoon.cache.enabled:true}") boolean enabled) {
+    this.redis = redis;
+    this.jsonMapper = jsonMapper;
+    this.meterRegistry = meterRegistry;
+    this.enabled = enabled;
+  }
+
+  /** 캐시에 있으면 그 값, 없으면 loader 결과를 담고 돌려준다. loader가 null을 주면 담지 않는다. */
+  public <T> T get(
+      String cacheName, String key, Class<T> type, Duration baseTtl, Supplier<T> loader) {
+    if (!enabled) {
+      return loader.get();
+    }
+    String redisKey = cacheName + ":" + key;
+    String json;
+    try {
+      json = redis.opsForValue().get(redisKey);
+    } catch (RuntimeException e) {
+      count(cacheName, "error");
+      log.warn("Redis 조회 실패, DB로 대신 답합니다: key={}, 원인={}", redisKey, e.toString());
+      return loader.get();
+    }
+    if (json != null) {
+      try {
+        T cached = jsonMapper.readValue(json, type);
+        count(cacheName, "hit");
+        return cached;
+      } catch (RuntimeException e) {
+        // 값을 읽지 못하면 없는 것으로 보고 새로 채운다
+        log.warn("캐시 값 해석 실패, 새로 채웁니다: key={}, 원인={}", redisKey, e.toString());
+      }
+    }
+    count(cacheName, "miss");
+    T loaded = loader.get();
+    if (loaded != null) {
+      try {
+        redis
+            .opsForValue()
+            .set(redisKey, jsonMapper.writeValueAsString(loaded), CacheTtl.resolve(baseTtl));
+      } catch (RuntimeException e) {
+        log.warn("Redis 저장 실패, 담지 않고 답합니다: key={}, 원인={}", redisKey, e.toString());
+      }
+    }
+    return loaded;
+  }
+
+  /** 키를 지운다. 실패해도 요청을 막지 않고 경고만 남긴다 (남은 값은 만료 시간에 사라진다). */
+  public void evict(String cacheName, String key) {
+    if (!enabled) {
+      return;
+    }
+    String redisKey = cacheName + ":" + key;
+    try {
+      redis.delete(redisKey);
+    } catch (RuntimeException e) {
+      count(cacheName, "evict_error");
+      log.warn("Redis 삭제 실패, 만료 시간에 맡깁니다: key={}, 원인={}", redisKey, e.toString());
+    }
+  }
+
+  private void count(String cacheName, String result) {
+    meterRegistry.counter(METRIC, "cache", cacheName, "result", result).increment();
+  }
+}

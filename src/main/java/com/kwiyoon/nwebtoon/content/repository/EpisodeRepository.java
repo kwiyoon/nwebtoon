@@ -66,6 +66,21 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
           + " and e.episodeNo > :episodeNo and e.openAt <= :now")
   Integer findNextEpisodeNo(Long webtoonId, int episodeNo, LocalDateTime now);
 
+  /** 작품별로 아직 공개되지 않은 회차의 공개 시각. 캐시에 담아 두고 응답할 때 지났는지 본다. */
+  @Query(
+      "select e.webtoon.id as webtoonId, e.openAt as openAt from Episode e"
+          + " where e.webtoon.id in :webtoonIds and e.openAt > :now")
+  List<UpcomingOpen> findUpcomingOpenAt(Collection<Long> webtoonIds, LocalDateTime now);
+
+  /** 공개 여부와 상관없이 작품의 모든 회차를 회차 번호 순으로 (캐시를 채울 때). */
+  List<Episode> findByWebtoon_IdOrderByEpisodeNoAsc(Long webtoonId);
+
+  interface UpcomingOpen {
+    Long getWebtoonId();
+
+    LocalDateTime getOpenAt();
+  }
+
   interface LastOpen {
     Long getWebtoonId();
 

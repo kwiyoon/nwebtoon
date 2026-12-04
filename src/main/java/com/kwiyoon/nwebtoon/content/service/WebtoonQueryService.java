@@ -1,35 +1,33 @@
 package com.kwiyoon.nwebtoon.content.service;
 
 import com.kwiyoon.nwebtoon.common.error.ApiException;
-import com.kwiyoon.nwebtoon.common.service.UserQueryService;
 import com.kwiyoon.nwebtoon.common.time.KstTime;
-import com.kwiyoon.nwebtoon.content.domain.Episode;
+import com.kwiyoon.nwebtoon.content.cache.CachedWebtoonEpisodes;
+import com.kwiyoon.nwebtoon.content.cache.CachedWeekdayWebtoons;
+import com.kwiyoon.nwebtoon.content.cache.WebtoonEpisodesCache;
+import com.kwiyoon.nwebtoon.content.cache.WeekdayWebtoonsCache;
 import com.kwiyoon.nwebtoon.content.domain.Webtoon;
 import com.kwiyoon.nwebtoon.content.domain.Weekday;
 import com.kwiyoon.nwebtoon.content.dto.ImageResponse;
 import com.kwiyoon.nwebtoon.content.dto.WebtoonDetailResponse;
 import com.kwiyoon.nwebtoon.content.dto.WebtoonListResponse;
 import com.kwiyoon.nwebtoon.content.dto.WebtoonRankingResponse;
-import com.kwiyoon.nwebtoon.content.repository.EpisodePassRepository;
-import com.kwiyoon.nwebtoon.content.repository.EpisodeRepository;
-import com.kwiyoon.nwebtoon.content.repository.EpisodeRepository.LastOpen;
-import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository;
 import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
+import com.kwiyoon.nwebtoon.content.service.WebtoonUserStateReader.UserState;
 import com.kwiyoon.nwebtoon.stat.dto.WebtoonViewCount;
 import com.kwiyoon.nwebtoon.stat.service.ViewCountService;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,60 +36,61 @@ import org.springframework.transaction.annotation.Transactional;
 public class WebtoonQueryService {
 
   private final WebtoonRepository webtoonRepository;
-  private final EpisodeRepository episodeRepository;
-  private final SubscriptionRepository subscriptionRepository;
   private final ViewCountService viewCountService;
-  private final EpisodePassRepository episodePassRepository;
-  private final UserQueryService userQueryService;
+  private final WeekdayWebtoonsCache weekdayWebtoonsCache;
+  private final WebtoonEpisodesCache webtoonEpisodesCache;
+  private final ContentCacheLoader cacheLoader;
+  private final WebtoonUserStateReader userStateReader;
   private final Clock clock;
 
-  /** 요일별 작품 목록. 관심 등록자 수는 작품의 칸을 읽고, 최근 공개 시각·작가 이름은 작품 수와 무관하게 한 번씩 모아서 조회한다. */
-  @Transactional(readOnly = true)
+  /**
+   * 요일별 작품 목록. 캐시(미스면 DB)에서 작품들을 받아, 오늘 업데이트 여부와 정렬은 응답할 때 계산한다. 캐시 조회는 트랜잭션 밖에서 하고, 미스일 때만 불러오기
+   * 함수가 읽기 트랜잭션을 연다.
+   */
   public WebtoonListResponse listByWeekday(Weekday weekday, WebtoonSort sort) {
     LocalDateTime now = LocalDateTime.now(clock);
     // 같은 "지금"에서 오늘 시작을 계산해, 두 번 읽는 사이 자정이 지나도 기준이 어긋나지 않게 한다
     LocalDateTime todayStart = now.toLocalDate().atStartOfDay();
 
-    List<Webtoon> webtoons = webtoonRepository.findByWeekday(weekday);
-    List<Long> ids = webtoons.stream().map(Webtoon::getId).toList();
-    if (ids.isEmpty()) {
-      return new WebtoonListResponse(weekday, List.of());
+    CachedWeekdayWebtoons cached =
+        weekdayWebtoonsCache.get(weekday, () -> cacheLoader.loadWeekdayWebtoons(weekday));
+
+    // 공개 시각이 지난 회차까지 반영한 최근 공개 시각을 작품마다 한 번만 계산한다
+    Map<Long, LocalDateTime> lastOpenAt = new HashMap<>();
+    for (CachedWeekdayWebtoons.Item item : cached.items()) {
+      lastOpenAt.put(item.id(), item.lastOpenAtOf(now));
     }
-
-    Map<Long, LocalDateTime> lastOpenAt =
-        episodeRepository.findLastOpenAt(ids, now).stream()
-            .collect(Collectors.toMap(LastOpen::getWebtoonId, LastOpen::getLastOpenAt));
-    Map<Long, String> authorNames =
-        userQueryService.findNames(webtoons.stream().map(Webtoon::getAuthorId).distinct().toList());
-
-    Comparator<Webtoon> order =
+    Comparator<CachedWeekdayWebtoons.Item> order =
         switch (sort) {
-          case POPULAR -> Comparator.comparingLong(Webtoon::getSubscriberCount).reversed();
+          case POPULAR ->
+              Comparator.comparingLong(CachedWeekdayWebtoons.Item::subscriberCount).reversed();
           case UPDATE ->
               Comparator.comparing(
-                  (Webtoon w) -> lastOpenAt.get(w.getId()),
+                  (CachedWeekdayWebtoons.Item i) -> lastOpenAt.get(i.id()),
                   Comparator.nullsLast(Comparator.reverseOrder()));
         };
 
     List<WebtoonListResponse.Item> items =
-        webtoons.stream()
-            .sorted(order.thenComparing(Webtoon::getId))
+        cached.items().stream()
+            .sorted(order.thenComparing(CachedWeekdayWebtoons.Item::id))
             .map(w -> {
-              LocalDateTime last = lastOpenAt.get(w.getId());
+              LocalDateTime last = lastOpenAt.get(w.id());
               return new WebtoonListResponse.Item(
-                  w.getId(),
-                  w.getTitle(),
-                  authorNames.get(w.getAuthorId()),
-                  ImageResponse.from(w.getThumbnail()),
-                  w.getSubscriberCount(),
+                  w.id(),
+                  w.title(),
+                  w.author(),
+                  w.thumbnail(),
+                  w.subscriberCount(),
                   last != null && !last.isBefore(todayStart));
             })
             .toList();
     return new WebtoonListResponse(weekday, items);
   }
 
-  /** 작품 상세 + 공개된 회차 목록. 페이지는 1부터. */
-  @Transactional(readOnly = true)
+  /**
+   * 작품 상세 + 공개된 회차 목록. 페이지는 1부터. 작품·회차는 캐시에서 받아 공개 여부 거르기·정렬·페이지 나누기를 앱에서 하고, 관심 등록자 수·내 관심·내 열람권은
+   * 한 번의 읽기 트랜잭션으로 읽는다.
+   */
   public WebtoonDetailResponse detail(
       Long webtoonId, Long userId, int page, int size, EpisodeOrder order) {
     if (page < 1) {
@@ -102,52 +101,54 @@ public class WebtoonQueryService {
       throw ApiException.badRequest("page가 너무 큽니다");
     }
     LocalDateTime now = LocalDateTime.now(clock);
-    Webtoon webtoon = findWebtoon(webtoonId);
+    CachedWebtoonEpisodes cached =
+        webtoonEpisodesCache.get(webtoonId, () -> cacheLoader.loadWebtoonEpisodes(webtoonId));
+    if (cached == null) {
+      throw ApiException.notFound("WEBTOON_NOT_FOUND", "작품을 찾을 수 없습니다");
+    }
 
-    Sort sort =
-        order == EpisodeOrder.ASC
-            ? Sort.by("episodeNo").ascending()
-            : Sort.by("episodeNo").descending();
-    Page<Episode> episodes =
-        episodeRepository.findByWebtoon_IdAndOpenAtLessThanEqual(
-            webtoonId, now, PageRequest.of(page - 1, size, sort));
+    List<CachedWebtoonEpisodes.Row> opened = new ArrayList<>(cached.openedAt(now));
+    if (order == EpisodeOrder.DESC) {
+      Collections.reverse(opened);
+    }
+    int total = opened.size();
+    int from = (int) Math.min((long) (page - 1) * size, total);
+    int to = (int) Math.min((long) from + size, total);
+    List<CachedWebtoonEpisodes.Row> pageRows = opened.subList(from, to);
 
-    List<Long> episodeIds = episodes.getContent().stream().map(Episode::getId).toList();
-    Set<Long> owned =
-        episodeIds.isEmpty()
-            ? Set.of()
-            : episodePassRepository.findOwnedEpisodeIds(userId, episodeIds);
+    UserState state =
+        userStateReader.read(
+            webtoonId, userId, pageRows.stream().map(CachedWebtoonEpisodes.Row::id).toList());
 
     List<WebtoonDetailResponse.Episode> items =
-        episodes.getContent().stream()
+        pageRows.stream()
             .map(e ->
                 new WebtoonDetailResponse.Episode(
-                    e.getEpisodeNo(),
-                    e.getTitle(),
-                    ImageResponse.from(e.getThumbnail()),
-                    KstTime.toOffset(e.getOpenAt()),
+                    e.episodeNo(),
+                    e.title(),
+                    e.thumbnail(),
+                    KstTime.toOffset(e.openAt()),
                     e.accessAt(now),
-                    e.getPrice(),
-                    KstTime.toOffset(e.getFreeAt()),
-                    owned.contains(e.getId())))
+                    e.price(),
+                    KstTime.toOffset(e.freeAt()),
+                    state.ownedEpisodeIds().contains(e.id())))
             .toList();
 
-    String author =
-        userQueryService.findNames(List.of(webtoon.getAuthorId())).get(webtoon.getAuthorId());
+    CachedWebtoonEpisodes.Info webtoon = cached.webtoon();
     WebtoonDetailResponse.Webtoon info =
         new WebtoonDetailResponse.Webtoon(
-            webtoon.getId(),
-            webtoon.getTitle(),
-            author,
-            webtoon.getWeekday(),
-            webtoon.getDescription(),
-            webtoon.getSubscriberCount(),
-            subscriptionRepository.existsByUserIdAndWebtoonId(userId, webtoonId));
+            webtoon.id(),
+            webtoon.title(),
+            webtoon.author(),
+            webtoon.weekday(),
+            webtoon.description(),
+            state.subscriberCount(),
+            state.subscribedByMe());
 
     return new WebtoonDetailResponse(
         info,
         new WebtoonDetailResponse.EpisodePage(
-            items, page, size, episodes.getTotalElements(), episodes.getTotalPages()));
+            items, page, size, total, (int) Math.ceil((double) total / size)));
   }
 
   static final int RANKING_DEFAULT = 20;
@@ -164,7 +165,7 @@ public class WebtoonQueryService {
             .findAllById(top.stream().map(WebtoonViewCount::webtoonId).toList())
             .stream()
             .collect(Collectors.toMap(Webtoon::getId, Function.identity()));
-    List<WebtoonRankingResponse.Item> items = new java.util.ArrayList<>();
+    List<WebtoonRankingResponse.Item> items = new ArrayList<>();
     for (WebtoonViewCount v : top) {
       Webtoon w = webtoons.get(v.webtoonId());
       items.add(
@@ -186,11 +187,5 @@ public class WebtoonQueryService {
       throw ApiException.badRequest("limit는 1 이상이어야 합니다");
     }
     return (int) Math.min(requested, RANKING_MAX);
-  }
-
-  private Webtoon findWebtoon(Long webtoonId) {
-    return webtoonRepository
-        .findById(webtoonId)
-        .orElseThrow(() -> ApiException.notFound("WEBTOON_NOT_FOUND", "작품을 찾을 수 없습니다"));
   }
 }

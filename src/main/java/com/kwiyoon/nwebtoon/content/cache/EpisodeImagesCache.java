@@ -1,0 +1,26 @@
+package com.kwiyoon.nwebtoon.content.cache;
+
+import com.kwiyoon.nwebtoon.common.cache.RedisCacheClient;
+import java.time.Duration;
+import java.util.function.Supplier;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+/** 회차 이미지 목록 캐시. 키는 회차 번호(ID). */
+@Component
+@RequiredArgsConstructor
+public class EpisodeImagesCache {
+
+  static final String NAME = "episode-images";
+  private static final Duration TTL = Duration.ofHours(1);
+
+  private final RedisCacheClient client;
+
+  public CachedEpisodeImages get(Long episodeId, Supplier<CachedEpisodeImages> loader) {
+    return client.get(NAME, String.valueOf(episodeId), CachedEpisodeImages.class, TTL, loader);
+  }
+
+  public void evict(Long episodeId) {
+    client.evict(NAME, String.valueOf(episodeId));
+  }
+}

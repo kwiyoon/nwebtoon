@@ -5,7 +5,16 @@ spring:
     url: ${DB_URL:jdbc:mysql://localhost:3306/nwebtoon?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true}
     username: ${DB_USERNAME:nwebtoon}
     password: ${DB_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Redis가 죽었을 때 요청이 오래 붙잡히지 않도록 짧게 끊고 DB로 대신 답한다
+      timeout: 100ms
+      connect-timeout: 200ms
   jpa:
+    # 요청이 끝날 때까지 DB 연결을 쥐고 있지 않는다 (캐시 조회는 DB 트랜잭션 밖에서 한다)
+    open-in-view: false
     hibernate:
       # 스키마는 Flyway 마이그레이션(db/migration)이 만들고, JPA는 엔티티와 맞는지 검사만 한다
       ddl-auto: validate
@@ -23,7 +32,16 @@ spring:
       # 정수 자리에 소수가 오면 잘라서 받지 않고 거부한다 (예: 가격 -0.5가 0이 되는 것 방지)
       accept-float-as-int: false
 
+nwebtoon:
+  cache:
+    # 조회 API 캐시(Redis) 스위치. 끄면 항상 DB에서 읽는다
+    enabled: ${NWEBTOON_CACHE_ENABLED:true}
+
 management:
+  health:
+    redis:
+      # Redis가 죽어도 앱은 DB로 답하므로 앱의 건강 상태에 반영하지 않는다
+      enabled: false
   endpoints:
     web:
       exposure:
