@@ -37,6 +37,11 @@ public class EpisodeImagesCache {
     return local.get(episodeId);
   }
 
+  /** 미리 채우기. force면 Redis에 있어도 DB에서 다시 읽어 만료 시간을 새로 준다. 독자 적중·미스 지표에는 잡히지 않는다. */
+  public void warm(Long episodeId, boolean force) {
+    local.warm(episodeId, force);
+  }
+
   /** Redis를 먼저 지우고 이 서버의 앞단을 지운다. 순서가 반대면 그 사이에 앞단이 Redis의 옛 값을 다시 가져올 수 있다. */
   public boolean evict(Long episodeId) {
     boolean evicted = client.evict(NAME, String.valueOf(episodeId));

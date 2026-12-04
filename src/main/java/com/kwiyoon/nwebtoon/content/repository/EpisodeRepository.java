@@ -77,11 +77,12 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
   List<Episode> findByWebtoon_IdOrderByEpisodeNoAsc(Long webtoonId);
 
   /**
-   * 공개 시각이 (from, to] 안인 회차의 번호·작품 번호·요일 (캐시 미리 채우기용). 공개 시각 인덱스로 좁힌 뒤 작품 요일만 읽는다. 작품은 기본 키로 한 번씩만
-   * 붙는다.
+   * 공개 시각이 (from, to] 안인 회차의 번호·작품 번호·요일·구독자 수·공개 시각 (캐시 미리 채우기용). 공개 시각 인덱스로 좁힌 뒤 작품 요일만 읽는다. 작품은
+   * 기본 키로 한 번씩만 붙는다.
    */
   @Query(
-      "select e.id as episodeId, e.webtoon.id as webtoonId, e.webtoon.weekday as weekday"
+      "select e.id as episodeId, e.webtoon.id as webtoonId, e.webtoon.weekday as weekday,"
+          + " e.webtoon.subscriberCount as subscriberCount, e.openAt as openAt"
           + " from Episode e where e.openAt > :from and e.openAt <= :to")
   List<OpeningSoon> findOpeningBetween(LocalDateTime from, LocalDateTime to);
 
@@ -91,6 +92,10 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
     Long getWebtoonId();
 
     Weekday getWeekday();
+
+    long getSubscriberCount();
+
+    LocalDateTime getOpenAt();
   }
 
   interface UpcomingOpen {

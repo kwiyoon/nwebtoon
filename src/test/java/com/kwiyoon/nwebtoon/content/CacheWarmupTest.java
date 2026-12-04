@@ -13,7 +13,9 @@ import com.kwiyoon.nwebtoon.content.cache.EpisodeImagesCache;
 import com.kwiyoon.nwebtoon.content.cache.WebtoonEpisodesCache;
 import com.kwiyoon.nwebtoon.content.cache.WeekdayWebtoonsCache;
 import com.kwiyoon.nwebtoon.support.MutableClock;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.LocalDateTime;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -74,6 +76,7 @@ class CacheWarmupTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired StringRedisTemplate redis;
   @Autowired MutableClock clock;
+  @Autowired MeterRegistry meterRegistry;
   @Autowired ContentCacheWarmer warmer;
   @Autowired WebtoonEpisodesCache webtoonEpisodesCache;
   @Autowired EpisodeImagesCache episodeImagesCache;
@@ -167,5 +170,63 @@ class CacheWarmupTest {
 
     assertThat(second).isEqualTo(first);
     assertThat(redis.hasKey("episode-images:7201")).isTrue();
+  }
+
+  @Test
+  @DisplayName("[#19-AC6] 20초 뒤 공개되는 회차는 키가 이미 있어도 다시 읽어, 세 키 모두 공개까지 남은 시간보다 오래 남는다")
+  void imminentEpisodeKeysOutliveOpenTime() {
+    insertEpisode(7203, 15, BASE.plusSeconds(20));
+    try {
+      warmer.warmUp();
+      // 첫 채우기 뒤 만료가 임박한 상태로 만든다 (예전 키가 곧 사라지는 경우)
+      for (String key :
+          new String[] {"weekday-webtoons:TUE", "webtoon-episodes:102", "episode-images:7203"}) {
+        redis.expire(key, 3, TimeUnit.SECONDS);
+      }
+
+      warmer.warmUp();
+
+      long openInMillis = 20_000;
+      for (String key :
+          new String[] {"weekday-webtoons:TUE", "webtoon-episodes:102", "episode-images:7203"}) {
+        Long ttl = redis.getExpire(key, TimeUnit.MILLISECONDS);
+        assertThat(ttl).as(key).isNotNull().isGreaterThan(openInMillis);
+        // 지터 상한 55초를 넘지 않는다
+        assertThat(ttl).as(key).isLessThanOrEqualTo(55_000);
+      }
+    } finally {
+      jdbc.update("DELETE FROM episode_images WHERE episode_id = 7203");
+      jdbc.update("DELETE FROM episodes WHERE id = 7203");
+    }
+  }
+
+  @Test
+  @DisplayName("[#19-AC6] 3분 뒤 공개되는 회차는 이미 있는 키를 다시 읽지 않는다")
+  void distantEpisodeKeyIsNotReloaded() {
+    warmer.warmUp();
+    redis.expire("episode-images:7201", 3, TimeUnit.SECONDS);
+    // 앞단에 남은 값 때문에 건너뛴 것이 아니도록 앞단을 비운다
+    clearLocalCaches();
+
+    warmer.warmUp();
+
+    assertThat(redis.getExpire("episode-images:7201", TimeUnit.MILLISECONDS))
+        .isLessThanOrEqualTo(3_000);
+  }
+
+  @Test
+  @DisplayName("[#19] 미리 채우기는 앞단 적중·미스 지표를 올리지 않는다")
+  void warmUpDoesNotCountLocalGets() {
+    double before = localGets();
+
+    warmer.warmUp();
+
+    assertThat(localGets()).isEqualTo(before);
+  }
+
+  private double localGets() {
+    return meterRegistry.find("cache.gets").functionCounters().stream()
+        .mapToDouble(c -> c.count())
+        .sum();
   }
 }

@@ -45,6 +45,10 @@ nwebtoon:
       enabled: ${NWEBTOON_CACHE_WARMUP_ENABLED:true}
       # 공개 시각이 지금부터 이 시간 안이면 미리 채운다
       lead: ${NWEBTOON_CACHE_WARMUP_LEAD:5m}
+      # 구독자 수 상위 이 개수의 작품만 미리 채운다
+      top-webtoons: ${NWEBTOON_CACHE_WARMUP_TOP_WEBTOONS:20}
+      # 미리 채우기 실행 간격. 공개 임박 키는 매번 다시 읽어 만료 시간을 새로 준다
+      interval: ${NWEBTOON_CACHE_WARMUP_INTERVAL:10s}
 
 management:
   health:

@@ -111,6 +111,23 @@ public class TwoLevelCache<K, V> {
     return local.get(key);
   }
 
+  /**
+   * 미리 채우기용. 독자 요청이 아니므로 앞단 적중·미스 지표를 올리지 않는다(앞단을 asMap으로만 건드린다). force가 아니면 앞단에 있을 때 아무것도 하지 않고,
+   * 없으면 Redis(없으면 DB) 경로로 채운다. force면 Redis에 있어도 DB에서 다시 읽어 Redis에 새 만료 시간으로 담고 앞단에도 넣는다.
+   */
+  public void warm(K key, boolean force) {
+    if (!enabled) {
+      return;
+    }
+    if (!force && local.asMap().containsKey(key)) {
+      return;
+    }
+    V value = loadShared(key, force ? LoadPath.WARMUP_FORCE : LoadPath.WARMUP);
+    if (value != null) {
+      local.asMap().put(key, value);
+    }
+  }
+
   /** 이 서버의 앞단에서만 지운다. 다른 서버의 앞단은 만료 시간 안에 사라진다. */
   public void invalidate(K key) {
     local.invalidate(key);

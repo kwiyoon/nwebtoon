@@ -12,8 +12,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Redis에 JSON 문자열로 값을 두는 읽기 캐시. 캐시마다 값 타입이 정해져 있어 타입 정보는 저장하지 않는다.
  *
- * <p>Redis 호출이 실패하면(시간 초과·연결 실패·값 해석 실패) 경고만 남기고 불러오기 함수(DB)로 대신 답한다. 불러오기 함수의 예외는 그대로 올린다. 캐시를 끄면
- * 항상 불러오기 함수만 부른다.
+ * <p>Redis 호출이 실패하면(시간 초과·연결 실패·값 해석 실패) 경고만 남기고 불러오기 함수(DB)로 대신 답한다(미리 채우기는 예외를 올려 실행을 멈추게 한다).
+ * 불러오기 함수의 예외는 그대로 올린다. 캐시를 끄면 항상 불러오기 함수만 부른다.
  */
 @Slf4j
 @Component
@@ -52,25 +52,31 @@ public class RedisCacheClient {
       return loader.get();
     }
     String redisKey = cacheName + ":" + key;
-    String json;
-    try {
-      json = redis.opsForValue().get(redisKey);
-    } catch (RuntimeException e) {
-      count(cacheName, "error", path);
-      log.warn("Redis 조회 실패, DB로 대신 답합니다: key={}, 원인={}", redisKey, e.toString());
-      return loader.get();
-    }
-    if (json != null) {
+    if (!path.force()) {
+      String json;
       try {
-        T cached = jsonMapper.readValue(json, type);
-        count(cacheName, "hit", path);
-        return cached;
+        json = redis.opsForValue().get(redisKey);
       } catch (RuntimeException e) {
-        // 값을 읽지 못하면 없는 것으로 보고 새로 채운다
-        log.warn("캐시 값 해석 실패, 새로 채웁니다: key={}, 원인={}", redisKey, e.toString());
+        count(cacheName, "error", path);
+        if (path.warmup()) {
+          throw new CacheUnavailableException("Redis 조회 실패: key=" + redisKey, e);
+        }
+        log.warn("Redis 조회 실패, DB로 대신 답합니다: key={}, 원인={}", redisKey, e.toString());
+        return loader.get();
+      }
+      if (json != null) {
+        try {
+          T cached = jsonMapper.readValue(json, type);
+          count(cacheName, "hit", path);
+          return cached;
+        } catch (RuntimeException e) {
+          // 값을 읽지 못하면 없는 것으로 보고 새로 채운다
+          log.warn("캐시 값 해석 실패, 새로 채웁니다: key={}, 원인={}", redisKey, e.toString());
+        }
       }
     }
-    count(cacheName, "miss", path);
+    // 강제로 다시 읽는 미리 채우기는 miss가 아니라 refill로 센다 (웜업으로 채운 키 수)
+    count(cacheName, path.force() ? "refill" : "miss", path);
     T loaded = loader.get();
     if (loaded != null) {
       try {
@@ -81,6 +87,10 @@ public class RedisCacheClient {
                 jsonMapper.writeValueAsString(loaded),
                 CacheTtl.resolve(baseTtl, ttlJitterEnabled));
       } catch (RuntimeException e) {
+        if (path.warmup()) {
+          count(cacheName, "error", path);
+          throw new CacheUnavailableException("Redis 저장 실패: key=" + redisKey, e);
+        }
         log.warn("Redis 저장 실패, 담지 않고 답합니다: key={}, 원인={}", redisKey, e.toString());
       }
     }
