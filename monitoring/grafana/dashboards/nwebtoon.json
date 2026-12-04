@@ -1802,7 +1802,7 @@
       "id": 38,
       "type": "timeseries",
       "title": "웜업으로 채운 키",
-      "description": "공개 임박 회차를 미리 채우느라 Redis에 새로 담은 키의 초당 수 (캐시별). 독자 요청이 아니라서 적중률 패널에는 섞이지 않는다",
+      "description": "공개 임박 회차를 미리 채우느라 Redis에 담기까지 성공한 키의 초당 수(캐시별)와 Redis 호출이 실패한 수. 독자 요청이 아니라서 적중률 패널에는 섞이지 않는다",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1841,8 +1841,17 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",path=\"warmup\",result=~\"miss|refill\"}[1m]))",
-          "legendFormat": "{{cache}}"
+          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",path=\"warmup\",result=\"warmed\"}[1m]))",
+          "legendFormat": "{{cache}} 성공"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (cache) (rate(nwebtoon_cache_requests_total{application=\"nwebtoon\",path=\"warmup\",result=\"error\"}[1m]))",
+          "legendFormat": "{{cache}} 실패"
         }
       ]
     }
