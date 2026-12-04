@@ -20,6 +20,8 @@ mkdir -p "$RUN_DIR"
 
 [ -f "$K6_DIR/targets.json" ] || { echo "targets.json 이 없다. targets.sh 를 먼저 실행"; exit 1; }
 cp "$K6_DIR/targets.json" "$RUN_DIR/targets.json"
+# 재현용: 실행한 코드 커밋과 주요 설정을 함께 남긴다
+{ echo "commit=$(git -C "$K6_DIR" rev-parse --short HEAD 2>/dev/null)"; echo "scenario=$SCENARIO base_rps=${BASE_RPS:-15} duration=${DURATION:-5m} max_vus=${MAX_VUS:-} steps=${STEPS:-} hold=${HOLD:-1m}"; } > "$RUN_DIR/run-info.txt"
 
 echo "scenario=$SCENARIO base_rps=${BASE_RPS:-15} duration=${DURATION:-5m} out=$RUN_DIR"
 docker run --rm --network "$NETWORK" \

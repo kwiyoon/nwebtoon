@@ -7,8 +7,11 @@ import exec from 'k6/execution';
 
 export const BASE_URL = __ENV.BASE_URL || 'http://app:8080';
 
-// 403(유료 미구매), 404(공개 전), 409(잔액 부족)는 업무상 정상 응답이라 실패율에서 뺀다
-http.setResponseCallback(http.expectedStatuses(200, 403, 404, 409));
+// API마다 업무상 정상인 응답을 따로 정한다. 목록·상세는 200만, 회차 보기는 403(유료 미구매)·404(공개 전)도,
+// 구매는 404(공개 전)·409(잔액 부족)도 정상이다. 그 밖의 응답은 실패로 센다
+const OK_200 = http.expectedStatuses(200);
+const OK_VIEW = http.expectedStatuses(200, 403, 404);
+const OK_PURCHASE = http.expectedStatuses(200, 404, 409);
 
 // API 이름 태그. 요약 파일에 API별 통계가 남도록 임계값을 건다 (판정용이 아니라 집계용)
 export const API_NAMES = [
@@ -45,6 +48,7 @@ const ok = (res, allowed) => check(res, { 'status ok': (r) => allowed.includes(r
 export function listByWeekday() {
   const res = http.get(`${BASE_URL}/api/v1/webtoons?weekday=${pick(targets.weekdays)}`, {
     ...headers(randomReader()),
+    responseCallback: OK_200,
     tags: { name: 'GET /webtoons' },
   });
   readRequests.add(1);
@@ -54,6 +58,7 @@ export function listByWeekday() {
 export function webtoonDetail(ep, onTop) {
   const res = http.get(`${BASE_URL}/api/v1/webtoons/${ep.webtoonId}?page=1&size=20`, {
     ...headers(randomReader()),
+    responseCallback: OK_200,
     tags: { name: 'GET /webtoons/{id}' },
   });
   readRequests.add(1);
@@ -64,6 +69,7 @@ export function webtoonDetail(ep, onTop) {
 export function viewEpisode(ep, onTop) {
   const res = http.get(`${BASE_URL}/api/v1/webtoons/${ep.webtoonId}/episodes/${ep.episodeNo}`, {
     ...headers(randomReader()),
+    responseCallback: OK_VIEW,
     tags: { name: 'GET /episodes/{no}' },
   });
   readRequests.add(1);
@@ -77,6 +83,7 @@ export function subscribe() {
   const method = Math.random() < 0.7 ? 'POST' : 'DELETE';
   const res = http.request(method, `${BASE_URL}/api/v1/webtoons/${ep.webtoonId}/subscriptions`, null, {
     ...headers(randomReader()),
+    responseCallback: OK_200,
     tags: { name: `${method} /subscriptions` },
   });
   ok(res, [200]);
@@ -93,6 +100,7 @@ export function charge() {
         'Idempotency-Key': crypto.randomUUID(),
       },
       timeout: TIMEOUT,
+      responseCallback: OK_200,
       tags: { name: 'POST /cookies/charges' },
     },
   );
@@ -105,6 +113,7 @@ export function purchase(ep, clicks = 1) {
   for (let i = 0; i < clicks; i++) {
     const res = http.post(`${BASE_URL}/api/v1/webtoons/${ep.webtoonId}/episodes/${ep.episodeNo}/purchases`, null, {
       ...headers(userId),
+      responseCallback: OK_PURCHASE,
       tags: { name: 'POST /purchases' },
     });
     ok(res, [200, 404, 409]);

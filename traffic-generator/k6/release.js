@@ -1,6 +1,8 @@
 // 23시 공개 몰림 시나리오.
 // 공개 전에는 평시 비율로 돌다가, 상위 20개 작품의 새 회차가 공개되는 순간부터 10분 동안
-// 회차 목록·뷰어가 평시의 약 15배로 늘고 그중 약 60%가 그 새 회차에 몰린다. 유료 새 회차 구매도 몰리며 같은 독자의 연속 클릭을 섞는다.
+// 회차 목록·뷰어가 평시의 약 15배로 늘고 그중 약 60%가 그 새 회차에 몰린다. 유료 새 회차 구매도 15배로 몰린다.
+// 요일별 목록은 평시 그대로 둔다 (요구사항이 15배로 지정한 것은 회차 목록·뷰어).
+// 같은 독자의 연속 클릭은 넣지 않는다. 한 번만 차감되는지는 동시성 테스트가 검증하고, 여기서는 처리량만 본다
 // 실행: run.sh release  (seed/adjust_open_time.sh 로 공개 시각을 "지금 + N분"으로 맞추고 targets.sh 를 다시 돌린 뒤)
 import { rate, BURST_FACTOR, TOP_SHARE } from './lib/mix.js';
 import * as api from './lib/api.js';
@@ -40,7 +42,7 @@ const ramp = (fn, api_, factor) => ({
 
 export const options = {
   scenarios: {
-    list: ramp('list', 'list', BURST_FACTOR),
+    list: ramp('list', 'list', 1),
     detail: ramp('detail', 'detail', BURST_FACTOR),
     view: ramp('view', 'view', BURST_FACTOR),
     purchase: ramp('purchase', 'purchase', BURST_FACTOR),
@@ -68,11 +70,11 @@ export const view = () => {
   const [ep, onTop] = target();
   api.viewEpisode(ep, onTop);
 };
-// 몰림 구간에는 유료 새 회차 구매, 같은 독자가 1~3번 연속 클릭
+// 몰림 구간에는 유료 새 회차 구매 (요청 한 번)
 export const purchase = () => {
   if (inBurst()) {
     const paidNew = api.targets.topNew.filter((e) => e.price > 0);
-    api.purchase(api.pick(paidNew.length ? paidNew : api.targets.paid), 1 + Math.floor(Math.random() * 3));
+    api.purchase(api.pick(paidNew.length ? paidNew : api.targets.paid), 1);
   } else {
     api.purchase(api.pick(api.targets.paid), 1);
   }
