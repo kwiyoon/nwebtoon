@@ -5,7 +5,10 @@ import com.kwiyoon.nwebtoon.content.service.NewEpisodeService;
 import com.kwiyoon.nwebtoon.notification.domain.Notification;
 import com.kwiyoon.nwebtoon.notification.domain.NotificationType;
 import com.kwiyoon.nwebtoon.notification.repository.NotificationRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
@@ -32,6 +35,7 @@ public class NewEpisodeNotifier {
   private final NotificationRepository notificationRepository;
   private final TransactionTemplate tx;
   private final Clock clock;
+  private final MeterRegistry meterRegistry;
 
   /** 지금 시각 기준으로 한 번 처리한다. 발송 시각까지 기록한 회차 수를 돌려준다. */
   public int notifyOpenedEpisodes() {
@@ -42,7 +46,9 @@ public class NewEpisodeNotifier {
       // 실패한 회차는 발송 시각이 비어 있으므로 다음 주기에 다시 처리된다 (이미 받은 독자는 건너뜀)
       try {
         notifySubscribers(episode);
-        newEpisodeService.markNotified(episode.episodeId(), LocalDateTime.now(clock));
+        LocalDateTime notifiedAt = LocalDateTime.now(clock);
+        newEpisodeService.markNotified(episode.episodeId(), notifiedAt);
+        recordDelay(episode, notifiedAt);
         done++;
       } catch (RuntimeException e) {
         log.error(
@@ -54,6 +60,15 @@ public class NewEpisodeNotifier {
       }
     }
     return done;
+  }
+
+  /** 공개 시각부터 대상자 전원의 알림 생성이 끝날 때까지 걸린 시간. 요구사항은 공개 후 5분 이내 전원 발송. */
+  private void recordDelay(OpenedEpisode episode, LocalDateTime notifiedAt) {
+    Timer.builder("notification.delivery.delay")
+        .description("회차 공개 시각부터 알림 생성 완료까지")
+        .publishPercentileHistogram()
+        .register(meterRegistry)
+        .record(Duration.between(episode.openAt(), notifiedAt));
   }
 
   private void notifySubscribers(OpenedEpisode episode) {

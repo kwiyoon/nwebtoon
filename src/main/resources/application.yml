@@ -28,3 +28,17 @@ management:
     web:
       exposure:
         include: health, info, prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      # API별 p95/p99를 Prometheus에서 계산할 수 있게 구간(버킷) 통계를 내보낸다
+      percentiles-histogram:
+        http.server.requests: true
+        notification.delivery.delay: true
+
+server:
+  tomcat:
+    # Tomcat 스레드(사용 중/최대) 지표를 내보낸다
+    mbeanregistry:
+      enabled: true
