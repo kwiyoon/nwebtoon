@@ -1,7 +1,6 @@
 package com.kwiyoon.nwebtoon.content.repository;
 
 import com.kwiyoon.nwebtoon.content.domain.Subscription;
-import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,8 +8,6 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface SubscriptionRepository extends JpaRepository<Subscription, Long> {
-
-  long countByWebtoonId(Long webtoonId);
 
   boolean existsByUserIdAndWebtoonId(Long userId, Long webtoonId);
 
@@ -20,15 +17,17 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, Long
   int deleteOne(Long userId, Long webtoonId);
 
   /**
-   * 관심 등록. 이미 (독자, 작품) 줄이 있으면 아무것도 바꾸지 않는다 (MySQL ON DUPLICATE KEY UPDATE). 확인과 삽입을 DB가 한 문장으로
-   * 처리하므로 같은 독자의 동시 등록도 오류 없이 한 줄만 남는다. INSERT IGNORE와 달리 외래 키 위반(없는 사용자)은 오류로 올라온다.
+   * 관심 등록. (독자, 작품) 줄이 없을 때만 넣는다 (조건부 삽입). 넣었으면 1, 이미 있었으면 0이라 관심 등록자 수를 실제로 넣은 경우에만 올릴 수 있다. 같은
+   * 작품의 등록은 작품 행 락으로 차례로 처리되므로 확인과 삽입 사이에 끼어들 요청이 없다. 락이 없더라도 유니크 제약이 두 줄을 막는다. 외래 키 위반(없는 사용자)은
+   * 오류로 올라온다.
    */
   @Modifying
   @Query(
       value =
           "INSERT INTO subscriptions (user_id, webtoon_id, created_at)"
-              + " VALUES (:userId, :webtoonId, :now)"
-              + " ON DUPLICATE KEY UPDATE id = id",
+              + " SELECT :userId, :webtoonId, :now FROM DUAL"
+              + " WHERE NOT EXISTS (SELECT 1 FROM subscriptions s"
+              + " WHERE s.user_id = :userId AND s.webtoon_id = :webtoonId)",
       nativeQuery = true)
   int insertIfAbsent(Long userId, Long webtoonId, java.time.LocalDateTime now);
 
@@ -38,16 +37,4 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, Long
           + " and s.createdAt <= :openAt and s.userId > :afterUserId order by s.userId")
   List<Long> findSubscriberIds(
       Long webtoonId, java.time.LocalDateTime openAt, Long afterUserId, Pageable pageable);
-
-  /** 작품별 관심 등록자 수. 관심작품이 없는 작품은 결과에 없다. */
-  @Query(
-      "select s.webtoonId as webtoonId, count(s) as subscriberCount from Subscription s"
-          + " where s.webtoonId in :webtoonIds group by s.webtoonId")
-  List<SubscriberCount> countByWebtoonIds(Collection<Long> webtoonIds);
-
-  interface SubscriberCount {
-    Long getWebtoonId();
-
-    long getSubscriberCount();
-  }
 }

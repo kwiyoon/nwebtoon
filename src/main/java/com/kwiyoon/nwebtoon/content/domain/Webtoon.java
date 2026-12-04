@@ -61,6 +61,10 @@ public class Webtoon {
   })
   private Image thumbnail;
 
+  // 관심 등록자 수. 요청마다 세지 않도록 관심 등록·취소 때 ±1 한다
+  @Column(nullable = false)
+  private long subscriberCount;
+
   @CreationTimestamp
   @Column(nullable = false, updatable = false)
   private LocalDateTime createdAt;
@@ -72,5 +76,15 @@ public class Webtoon {
     this.description = description;
     this.weekday = weekday;
     this.thumbnail = thumbnail;
+  }
+
+  /** 관심 행을 실제로 넣었을 때만 부른다. 작품 행 락을 잡은 상태여야 한다. */
+  public void increaseSubscriberCount() {
+    subscriberCount++;
+  }
+
+  /** 관심 행을 실제로 지웠을 때만 부른다. 작품 행 락을 잡은 상태여야 한다. */
+  public void decreaseSubscriberCount() {
+    subscriberCount--;
   }
 }

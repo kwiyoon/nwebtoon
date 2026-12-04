@@ -1,6 +1,7 @@
 package com.kwiyoon.nwebtoon.content.service;
 
 import com.kwiyoon.nwebtoon.common.error.ApiException;
+import com.kwiyoon.nwebtoon.content.domain.Webtoon;
 import com.kwiyoon.nwebtoon.content.dto.SubscriptionResponse;
 import com.kwiyoon.nwebtoon.content.repository.SubscriptionRepository;
 import com.kwiyoon.nwebtoon.content.repository.WebtoonRepository;
@@ -22,28 +23,33 @@ public class SubscriptionService {
 
   @Transactional
   public SubscriptionResponse subscribe(Long webtoonId, Long userId) {
-    requireWebtoon(webtoonId);
+    Webtoon webtoon = lockWebtoon(webtoonId);
+    int inserted;
     try {
-      subscriptionRepository.insertIfAbsent(userId, webtoonId, LocalDateTime.now(clock));
+      inserted = subscriptionRepository.insertIfAbsent(userId, webtoonId, LocalDateTime.now(clock));
     } catch (DataIntegrityViolationException e) {
       // 작품은 위에서 확인했으므로 외래 키 위반은 없는 사용자다
       throw ApiException.notFound("USER_NOT_FOUND", "사용자를 찾을 수 없습니다");
     }
-    return new SubscriptionResponse(
-        webtoonId, true, subscriptionRepository.countByWebtoonId(webtoonId));
+    if (inserted == 1) {
+      webtoon.increaseSubscriberCount();
+    }
+    return new SubscriptionResponse(webtoonId, true, webtoon.getSubscriberCount());
   }
 
   @Transactional
   public SubscriptionResponse unsubscribe(Long webtoonId, Long userId) {
-    requireWebtoon(webtoonId);
-    subscriptionRepository.deleteOne(userId, webtoonId);
-    return new SubscriptionResponse(
-        webtoonId, false, subscriptionRepository.countByWebtoonId(webtoonId));
+    Webtoon webtoon = lockWebtoon(webtoonId);
+    if (subscriptionRepository.deleteOne(userId, webtoonId) == 1) {
+      webtoon.decreaseSubscriberCount();
+    }
+    return new SubscriptionResponse(webtoonId, false, webtoon.getSubscriberCount());
   }
 
-  private void requireWebtoon(Long webtoonId) {
-    if (!webtoonRepository.existsById(webtoonId)) {
-      throw ApiException.notFound("WEBTOON_NOT_FOUND", "작품을 찾을 수 없습니다");
-    }
+  /** 트랜잭션의 첫 쿼리로 작품 행 쓰기 락을 잡는다 (이유는 WebtoonRepository.findForUpdate). */
+  private Webtoon lockWebtoon(Long webtoonId) {
+    return webtoonRepository
+        .findForUpdate(webtoonId)
+        .orElseThrow(() -> ApiException.notFound("WEBTOON_NOT_FOUND", "작품을 찾을 수 없습니다"));
   }
 }
