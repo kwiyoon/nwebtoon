@@ -22,6 +22,29 @@ services:
     cpus: 2.0
     mem_limit: 2g
 
+  # 조회 API 캐시. 캐시 전용이라 디스크에 남기지 않고, 256MB가 차면 가장 오래 안 쓴 키부터 지운다
+  redis:
+    image: redis:7.4
+    command:
+      - redis-server
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    cpus: 1.0
+    mem_limit: 512m
+
   # 개발 전용 DB. 데이터를 디스크에 남기지 않는 휘발성이라 지워져도 된다
   # 개발할 때만 켠다: docker compose --profile dev up -d mysql-dev
   mysql-dev:
@@ -54,10 +77,16 @@ services:
       DB_PASSWORD: ${MYSQL_PASSWORD}
       # 알림 스케줄러를 끄고 켜는 스위치 (기본은 켬)
       NWEBTOON_NOTIFICATION_SCHEDULER_ENABLED: ${NWEBTOON_NOTIFICATION_SCHEDULER_ENABLED:-true}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # 조회 API 캐시를 끄고 켜는 스위치 (기본은 켬)
+      NWEBTOON_CACHE_ENABLED: ${NWEBTOON_CACHE_ENABLED:-true}
     ports:
       - "8080:8080"
     depends_on:
       mysql:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     cpus: 2.0
     mem_limit: 1g
@@ -92,6 +121,17 @@ services:
       MYSQLD_EXPORTER_PASSWORD: ${MYSQL_ROOT_PASSWORD}
     depends_on:
       mysql:
+        condition: service_healthy
+    cpus: 0.25
+    mem_limit: 128m
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    profiles: ["monitoring"]
+    command:
+      - --redis.addr=redis://redis:6379
+    depends_on:
+      redis:
         condition: service_healthy
     cpus: 0.25
     mem_limit: 128m
