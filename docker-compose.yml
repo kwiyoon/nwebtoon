@@ -35,8 +35,7 @@ services:
       - ""
       - --appendonly
       - "no"
-    ports:
-      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    # 앱과 redis_exporter는 compose 내부 네트워크로만 접근한다. 호스트 포트는 열지 않는다 (맥에 띄운 로컬 Redis 6379와 부딪히지 않게)
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
