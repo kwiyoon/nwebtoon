@@ -66,7 +66,8 @@ public class TwoLevelCacheFactory {
     TwoLevelCache<K, V> cache =
         new TwoLevelCache<>(
             enabled,
-            key -> client.get(name, keyOf.apply(key), type, redisTtl, () -> dbLoader.apply(key)),
+            (key, path) ->
+                client.get(name, keyOf.apply(key), type, redisTtl, path, () -> dbLoader.apply(key)),
             maximumSize,
             LOCAL_REFRESH_AFTER_WRITE,
             LOCAL_EXPIRE_AFTER_WRITE,

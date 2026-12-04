@@ -1,13 +1,18 @@
 package com.kwiyoon.nwebtoon.common.cache;
 
+import com.github.benmanes.caffeine.cache.CacheLoader;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.github.benmanes.caffeine.cache.Ticker;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.cache.CaffeineCacheMetrics;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executor;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 /**
  * 앱 메모리(Caffeine)를 Redis 앞에 둔 2단 캐시의 앞단. 앞단에 없으면 불러오기 함수(Redis, 그다음 DB)로 채운다.
@@ -17,16 +22,21 @@ import java.util.function.Function;
  *
  * <p>갱신 시각(refreshAfterWrite)이 지난 뒤 처음 온 요청에는 옛 값을 바로 주고, 새 값은 별도 스레드에서 불러온다. 만료
  * 시각(expireAfterWrite)이 지나면 옛 값도 주지 않고 새로 불러올 때까지 기다린다. 불러오기 함수가 null을 주면(없는 값) 담지 않는다.
+ *
+ * <p>요청이 직접 불러오는 것과 뒤에서 갱신하는 것은 키마다 진행 중인 불러오기 하나를 같이 쓴다. 갱신이 아직 끝나지 않았는데 만료 시각이 지나도, 요청은 새로 불러오지
+ * 않고 그 갱신이 끝나기를 기다린다.
  */
 public class TwoLevelCache<K, V> {
 
   private final boolean enabled;
-  private final Function<K, V> remoteLoader;
+  private final BiFunction<K, LoadPath, V> remoteLoader;
   private final LoadingCache<K, V> local;
+  // 키마다 진행 중인 불러오기. 요청 경로와 갱신 경로가 함께 쓴다
+  private final ConcurrentMap<K, CompletableFuture<V>> inFlight = new ConcurrentHashMap<>();
 
   public TwoLevelCache(
       boolean enabled,
-      Function<K, V> remoteLoader,
+      BiFunction<K, LoadPath, V> remoteLoader,
       int maximumSize,
       Duration refreshAfterWrite,
       Duration expireAfterWrite,
@@ -42,13 +52,61 @@ public class TwoLevelCache<K, V> {
             .executor(refreshExecutor)
             .ticker(ticker)
             .recordStats()
-            .build(key -> remoteLoader.apply(key));
+            .build(
+                new CacheLoader<K, V>() {
+                  @Override
+                  public V load(K key) {
+                    return loadShared(key, LoadPath.REQUEST);
+                  }
+
+                  @Override
+                  public CompletableFuture<V> asyncReload(K key, V oldValue, Executor executor) {
+                    // 갱신 풀에서만 돌고, 같은 키가 이미 불러와지는 중이면 그 결과를 같이 쓴다
+                    return CompletableFuture.supplyAsync(
+                        () -> loadShared(key, LoadPath.REFRESH), executor);
+                  }
+                });
+  }
+
+  /**
+   * 같은 키를 불러오는 중이면 그 결과를 기다리고, 아니면 직접 불러온다. 불러오기에서 난 예외는 기다린 쪽에도 그대로 올라간다. 먼저 시작한 쪽의 경로(요청/갱신)가
+   * Redis 지표의 path 태그가 된다.
+   */
+  private V loadShared(K key, LoadPath path) {
+    CompletableFuture<V> mine = new CompletableFuture<>();
+    CompletableFuture<V> running = inFlight.putIfAbsent(key, mine);
+    if (running != null) {
+      return await(running);
+    }
+    try {
+      mine.complete(remoteLoader.apply(key, path));
+    } catch (Throwable t) {
+      mine.completeExceptionally(t);
+    } finally {
+      inFlight.remove(key, mine);
+    }
+    return await(mine);
+  }
+
+  private static <V> V await(CompletableFuture<V> future) {
+    try {
+      return future.join();
+    } catch (CompletionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      if (cause instanceof Error error) {
+        throw error;
+      }
+      throw e;
+    }
   }
 
   /** 캐시를 껐으면 앞단도 거치지 않고 바로 불러오기 함수를 부른다. */
   public V get(K key) {
     if (!enabled) {
-      return remoteLoader.apply(key);
+      return remoteLoader.apply(key, LoadPath.REQUEST);
     }
     return local.get(key);
   }

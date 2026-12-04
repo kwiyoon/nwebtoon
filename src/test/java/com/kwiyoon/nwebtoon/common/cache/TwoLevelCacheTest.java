@@ -14,7 +14,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -57,8 +57,8 @@ class TwoLevelCacheTest {
   @DisplayName("[#19-AC6] 같은 키를 동시에 처음 찾아도 불러오기 함수는 서버 안에서 한 번만 실행된다")
   void concurrentFirstLookupsLoadOnce() throws Exception {
     AtomicInteger loads = new AtomicInteger();
-    Function<Long, String> slowLoader =
-        key -> {
+    BiFunction<Long, LoadPath, String> slowLoader =
+        (key, path) -> {
           loads.incrementAndGet();
           try {
             Thread.sleep(300);
@@ -104,7 +104,13 @@ class TwoLevelCacheTest {
     FakeTicker ticker = new FakeTicker();
     TwoLevelCache<Long, String> cache =
         new TwoLevelCache<>(
-            true, key -> "v" + loads.incrementAndGet(), 100, REFRESH, EXPIRE, executor, ticker);
+            true,
+            (key, path) -> "v" + loads.incrementAndGet(),
+            100,
+            REFRESH,
+            EXPIRE,
+            executor,
+            ticker);
 
     assertThat(cache.get(1L)).isEqualTo("v1");
     executor.runAll();
@@ -134,12 +140,73 @@ class TwoLevelCacheTest {
     FakeTicker ticker = new FakeTicker();
     TwoLevelCache<Long, String> cache =
         new TwoLevelCache<>(
-            true, key -> "v" + loads.incrementAndGet(), 100, REFRESH, EXPIRE, executor, ticker);
+            true,
+            (key, path) -> "v" + loads.incrementAndGet(),
+            100,
+            REFRESH,
+            EXPIRE,
+            executor,
+            ticker);
 
     assertThat(cache.get(1L)).isEqualTo("v1");
     // 갱신 작업이 돌지 못한 채 만료 시각을 넘긴다
     ticker.advance(EXPIRE.plusSeconds(1));
     assertThat(cache.get(1L)).isEqualTo("v2");
+  }
+
+  @Test
+  @DisplayName("[#19-AC6] 갱신이 끝나기 전에 만료 시각이 지나도 요청은 새로 불러오지 않고 그 갱신을 같이 기다린다")
+  void requestAfterExpiryJoinsInFlightRefresh() throws Exception {
+    AtomicInteger loads = new AtomicInteger();
+    CountDownLatch refreshStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    FakeTicker ticker = new FakeTicker();
+    BiFunction<Long, LoadPath, String> loader =
+        (key, path) -> {
+          int n = loads.incrementAndGet();
+          if (n == 2) {
+            // 두 번째(갱신) 불러오기는 풀어 줄 때까지 끝나지 않는다
+            refreshStarted.countDown();
+            try {
+              release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          }
+          return "v" + n;
+        };
+    ExecutorService refreshPool = Executors.newFixedThreadPool(2);
+    ExecutorService requestPool = Executors.newFixedThreadPool(5);
+    try {
+      TwoLevelCache<Long, String> cache =
+          new TwoLevelCache<>(true, loader, 100, REFRESH, EXPIRE, refreshPool, ticker);
+
+      assertThat(cache.get(1L)).isEqualTo("v1");
+
+      // 갱신 시각이 지났다: 옛 값을 주고, 갱신이 뒤에서 시작해 멈춰 있다
+      ticker.advance(Duration.ofSeconds(4));
+      assertThat(cache.get(1L)).isEqualTo("v1");
+      assertThat(refreshStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+      // 갱신이 진행 중인 채로 만료 시각까지 지났다
+      ticker.advance(Duration.ofSeconds(2));
+      List<Future<String>> results = new ArrayList<>();
+      for (int i = 0; i < 5; i++) {
+        results.add(requestPool.submit(() -> cache.get(1L)));
+      }
+      Thread.sleep(300);
+      release.countDown();
+
+      for (Future<String> result : results) {
+        assertThat(result.get(10, TimeUnit.SECONDS)).isEqualTo("v2");
+      }
+    } finally {
+      release.countDown();
+      refreshPool.shutdownNow();
+      requestPool.shutdownNow();
+    }
+    // 처음 한 번 + 갱신과 요청이 같이 쓴 한 번
+    assertThat(loads.get()).isEqualTo(2);
   }
 
   @Test
@@ -149,7 +216,7 @@ class TwoLevelCacheTest {
     TwoLevelCache<Long, String> cache =
         new TwoLevelCache<>(
             true,
-            key -> "v" + loads.incrementAndGet(),
+            (key, path) -> "v" + loads.incrementAndGet(),
             100,
             REFRESH,
             EXPIRE,
@@ -169,7 +236,7 @@ class TwoLevelCacheTest {
     TwoLevelCache<Long, String> cache =
         new TwoLevelCache<>(
             false,
-            key -> "v" + loads.incrementAndGet(),
+            (key, path) -> "v" + loads.incrementAndGet(),
             100,
             REFRESH,
             EXPIRE,

@@ -365,7 +365,13 @@ class ReadCacheTest {
     double before =
         meterRegistry
             .counter(
-                "nwebtoon.cache.requests", "cache", "webtoon-episodes", "result", "evict_retry")
+                "nwebtoon.cache.requests",
+                "cache",
+                "webtoon-episodes",
+                "result",
+                "evict_retry",
+                "path",
+                "request")
             .count();
 
     // 삭제가 세 번 연속 오류를 내다가 그 뒤부터 정상 동작한다
@@ -392,7 +398,13 @@ class ReadCacheTest {
     double after =
         meterRegistry
             .counter(
-                "nwebtoon.cache.requests", "cache", "webtoon-episodes", "result", "evict_retry")
+                "nwebtoon.cache.requests",
+                "cache",
+                "webtoon-episodes",
+                "result",
+                "evict_retry",
+                "path",
+                "request")
             .count();
     assertThat(after).isGreaterThan(before);
   }

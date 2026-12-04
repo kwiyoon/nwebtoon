@@ -128,7 +128,14 @@ public class ContentCacheEvictor {
       scheduler.schedule(
           () -> {
             meterRegistry
-                .counter("nwebtoon.cache.requests", "cache", cacheName, "result", "evict_retry")
+                .counter(
+                    "nwebtoon.cache.requests",
+                    "cache",
+                    cacheName,
+                    "result",
+                    "evict_retry",
+                    "path",
+                    "request")
                 .increment();
             if (!tryEvict(cacheName, evict)) {
               if (attempt < maxRetries) {

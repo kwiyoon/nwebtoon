@@ -39,7 +39,12 @@ public class RedisCacheClient {
 
   /** 캐시에 있으면 그 값, 없으면 loader 결과를 담고 돌려준다. loader가 null을 주면 담지 않는다. */
   public <T> T get(
-      String cacheName, String key, Class<T> type, Duration baseTtl, Supplier<T> loader) {
+      String cacheName,
+      String key,
+      Class<T> type,
+      Duration baseTtl,
+      LoadPath path,
+      Supplier<T> loader) {
     if (!enabled) {
       return loader.get();
     }
@@ -48,21 +53,21 @@ public class RedisCacheClient {
     try {
       json = redis.opsForValue().get(redisKey);
     } catch (RuntimeException e) {
-      count(cacheName, "error");
+      count(cacheName, "error", path);
       log.warn("Redis 조회 실패, DB로 대신 답합니다: key={}, 원인={}", redisKey, e.toString());
       return loader.get();
     }
     if (json != null) {
       try {
         T cached = jsonMapper.readValue(json, type);
-        count(cacheName, "hit");
+        count(cacheName, "hit", path);
         return cached;
       } catch (RuntimeException e) {
         // 값을 읽지 못하면 없는 것으로 보고 새로 채운다
         log.warn("캐시 값 해석 실패, 새로 채웁니다: key={}, 원인={}", redisKey, e.toString());
       }
     }
-    count(cacheName, "miss");
+    count(cacheName, "miss", path);
     T loaded = loader.get();
     if (loaded != null) {
       try {
@@ -89,13 +94,16 @@ public class RedisCacheClient {
       redis.delete(redisKey);
       return true;
     } catch (RuntimeException e) {
-      count(cacheName, "evict_error");
+      count(cacheName, "evict_error", LoadPath.REQUEST);
       log.warn("Redis 삭제 실패, 만료 시간에 맡깁니다: key={}, 원인={}", redisKey, e.toString());
       return false;
     }
   }
 
-  private void count(String cacheName, String result) {
-    meterRegistry.counter(METRIC, "cache", cacheName, "result", result).increment();
+  // path: 요청이 직접 불러온 것(request)과 앞단이 뒤에서 갱신한 것(refresh)을 가른다
+  private void count(String cacheName, String result, LoadPath path) {
+    meterRegistry
+        .counter(METRIC, "cache", cacheName, "result", result, "path", path.tag())
+        .increment();
   }
 }
