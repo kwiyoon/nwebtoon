@@ -36,6 +36,8 @@ nwebtoon:
   cache:
     # 조회 API 캐시(Redis) 스위치. 끄면 항상 DB에서 읽는다
     enabled: ${NWEBTOON_CACHE_ENABLED:true}
+    # 커밋 직후 삭제한 뒤 이 시간이 지나 한 번 더 지운다 (그 사이 옛 값을 다시 채운 요청 정리)
+    second-evict-delay: ${NWEBTOON_CACHE_SECOND_EVICT_DELAY:1s}
 
 management:
   health:

@@ -1,6 +1,7 @@
 package com.kwiyoon.nwebtoon.content;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -16,6 +17,7 @@ import com.kwiyoon.nwebtoon.TestcontainersConfiguration;
 import com.kwiyoon.nwebtoon.content.service.ContentCacheLoader;
 import com.kwiyoon.nwebtoon.support.MutableClock;
 import jakarta.persistence.EntityManagerFactory;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import org.hibernate.SessionFactory;
@@ -54,6 +56,7 @@ import org.testcontainers.containers.GenericContainer;
 @TestPropertySource(
     properties = {
       "nwebtoon.cache.enabled=true",
+      "nwebtoon.cache.second-evict-delay=400ms",
       "spring.jpa.properties.hibernate.generate_statistics=true"
     })
 class ReadCacheTest {
@@ -265,6 +268,51 @@ class ReadCacheTest {
     view(11)
         .andExpect(jsonPath("$.images.length()").value(1))
         .andExpect(jsonPath("$.images[0].url").value("https://img/new.jpg"));
+  }
+
+  @Test
+  @DisplayName("[#19-AC4] 첫 삭제 직후 옛 값이 다시 채워져도 지연된 두 번째 삭제가 지운다")
+  void delayedSecondDeleteRemovesStaleValue() throws Exception {
+    clock.setTo(BASE.plusHours(2));
+    detail(2001).andExpect(status().isOk());
+    view(11).andExpect(status().isOk());
+
+    mvc.perform(
+            patch("/api/v1/webtoons/102/episodes/11")
+                .header("X-User-Id", 9002)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"고친 제목\"}"))
+        .andExpect(status().isOk());
+    assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
+
+    // 지우기 직전에 옛 값을 읽던 요청이 첫 삭제 뒤에 옛 값을 채운 상황
+    redis.opsForValue().set("webtoon-episodes:102", "stale", Duration.ofSeconds(50));
+    redis.opsForValue().set("episode-images:7101", "stale", Duration.ofSeconds(50));
+    redis.opsForValue().set("weekday-webtoons:TUE", "stale", Duration.ofSeconds(50));
+    assertThat(redis.hasKey("webtoon-episodes:102")).isTrue();
+
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> {
+          assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
+          assertThat(redis.hasKey("episode-images:7101")).isFalse();
+          assertThat(redis.hasKey("weekday-webtoons:TUE")).isFalse();
+        });
+    detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("고친 제목"));
+  }
+
+  @Test
+  @DisplayName("[#19-AC4] 모든 캐시의 Redis 만료 시간은 55초 이하다")
+  void ttlsAreAtMost55Seconds() throws Exception {
+    clock.setTo(BASE.plusHours(2));
+    detail(2001).andExpect(status().isOk());
+    view(11).andExpect(status().isOk());
+    list("POPULAR").andExpect(status().isOk());
+    for (String key :
+        new String[] {"webtoon-episodes:102", "episode-images:7101", "weekday-webtoons:TUE"}) {
+      Long ttl = redis.getExpire(key);
+      assertThat(ttl).as(key).isPositive().isLessThanOrEqualTo(55L);
+    }
   }
 
   @Test
