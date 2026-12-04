@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
 public class EpisodeImagesCache {
 
   static final String NAME = "episode-images";
-  private static final Duration TTL = Duration.ofHours(1);
+  // 회차 수정이 삭제 실패와 상관없이 1분 안에 보이도록 다른 캐시와 같은 50초로 둔다
+  private static final Duration TTL = Duration.ofSeconds(50);
 
   private final RedisCacheClient client;
 
