@@ -41,6 +41,7 @@ import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
@@ -59,6 +60,10 @@ import org.springframework.stereotype.Component;
 public class RedisStreamViewEventConsumer {
 
   private static final String GROUP = "view-count";
+
+  // MEMORY USAGE는 Spring Data Redis에 전용 메서드가 없어 스크립트로 부른다 (키가 없으면 0)
+  private static final DefaultRedisScript<Long> MEMORY_USAGE =
+      new DefaultRedisScript<>("return redis.call('MEMORY', 'USAGE', KEYS[1]) or 0", Long.class);
 
   private final StringRedisTemplate redis;
   private final ViewCountService viewCountService;
@@ -143,6 +148,7 @@ public class RedisStreamViewEventConsumer {
         reclaim(ops);
         observeStream(ops);
       }
+
       // 쌓인 게 많으면 1,000건씩 끊어 비울 때까지 처리한다
       while (true) {
         List<MapRecord<String, Object, Object>> records =
@@ -283,15 +289,18 @@ public class RedisStreamViewEventConsumer {
     ops.delete(streamKey, array);
   }
 
+  /** 지표용으로 스트림 길이와 메모리를 잰다. 실패해도 사건 받기는 계속한다. */
   private void observeStream(StreamOperations<String, Object, Object> ops) {
-    Long size = ops.size(streamKey);
-    streamLength.set(size == null ? 0 : size);
-    byte[] key = streamKey.getBytes(StandardCharsets.UTF_8);
-    Object usage =
-        redis.execute(
-            (RedisCallback<Object>)
-                c -> c.execute("MEMORY", "USAGE".getBytes(StandardCharsets.UTF_8), key));
-    streamMemory.set(usage instanceof Number n ? n.longValue() : 0);
+    try {
+      Long size = ops.size(streamKey);
+      streamLength.set(size == null ? 0 : size);
+      Long usage = redis.execute(MEMORY_USAGE, List.of(streamKey));
+      streamMemory.set(usage == null ? 0 : usage);
+    } catch (RuntimeException e) {
+      if (warnThrottle.tryAcquire()) {
+        log.warn("조회 사건 스트림 크기를 재지 못함: {}", e.toString());
+      }
+    }
   }
 
   private static String hostName() {

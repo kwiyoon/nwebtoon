@@ -141,7 +141,7 @@ class ViewCountStreamTest {
 
   @Test
   @DisplayName(
-      "[#21-AC1·AC3] 같은 작품에 회차 보기 100건이 동시에 와도 모두 200이고, 스트림을 거쳐 조회수가 정확히 +100. 반영 뒤 스트림은 빈다")
+      "[#21-AC1·AC3·AC11] 같은 작품에 회차 보기 100건이 동시에 와도 모두 200이고, 스트림을 거쳐 조회수가 정확히 +100. 반영 뒤 스트림은 비고 메모리 지표가 나온다")
   void concurrentViewsReachDbThroughStream() throws Exception {
     CountDownLatch start = new CountDownLatch(1);
     ExecutorService pool = Executors.newFixedThreadPool(20);
@@ -165,6 +165,13 @@ class ViewCountStreamTest {
     await(() -> todayViews(101) == 100, Duration.ofSeconds(5));
     await(() -> redis.opsForStream().size(STREAM) == 0 && pending() == 0, Duration.ofSeconds(5));
     assertThat(todayViews(101)).isEqualTo(100);
+    // Grafana에서 스트림이 Redis 메모리를 얼마나 쓰는지 볼 수 있어야 한다
+    await(
+        () -> {
+          var g = meters.find("view.stream.memory").gauge();
+          return g != null && g.value() > 0;
+        },
+        Duration.ofSeconds(5));
   }
 
   @Test
