@@ -48,6 +48,11 @@ public class WebtoonEpisodesCache {
     return evicted;
   }
 
+  /** 이 서버의 앞단에서만 그 키를 지운다. Redis를 건드리지 않아 요청 스레드에서 불러도 가볍다. */
+  public void evictLocal(Long webtoonId) {
+    local.invalidate(webtoonId);
+  }
+
   /** 이 서버의 앞단만 모두 비운다. 테스트 사이에 값이 남지 않게 하는 용도다. */
   public void invalidateAllLocal() {
     local.invalidateAll();

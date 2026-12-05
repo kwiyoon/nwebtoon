@@ -137,7 +137,15 @@ public class TwoLevelCache<K, V> {
     if (!force && local.asMap().containsKey(key)) {
       return;
     }
-    V value = loadShared(key, force ? LoadPath.WARMUP_FORCE : LoadPath.WARMUP);
+    V value;
+    if (force) {
+      // 진행 중인 불러오기에 붙지 않고 직접 DB에서 읽어 Redis에 새 만료 시간으로 담는다. 붙으면 그 불러오기가 Redis
+      // 적중일 뿐일 때 만료 시간이 새로 안 잡혀 공개 전에 키가 사라질 수 있다. 미리 채우기는 10초마다 한 번 돌고 키마다
+      // 한 번만 강제로 읽으므로, 늘어나는 DB 읽기는 키당 10초에 최대 한 번이다
+      value = remoteLoader.apply(key, LoadPath.WARMUP_FORCE);
+    } else {
+      value = loadShared(key, LoadPath.WARMUP);
+    }
     if (value != null) {
       local.asMap().put(key, value);
     }
