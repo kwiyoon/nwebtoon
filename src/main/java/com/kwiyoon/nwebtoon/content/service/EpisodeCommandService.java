@@ -2,6 +2,7 @@ package com.kwiyoon.nwebtoon.content.service;
 
 import com.kwiyoon.nwebtoon.common.error.ApiException;
 import com.kwiyoon.nwebtoon.common.time.KstTime;
+import com.kwiyoon.nwebtoon.content.cache.ContentCacheEvictor;
 import com.kwiyoon.nwebtoon.content.domain.Episode;
 import com.kwiyoon.nwebtoon.content.domain.Image;
 import com.kwiyoon.nwebtoon.content.domain.Webtoon;
@@ -32,6 +33,7 @@ public class EpisodeCommandService {
   private final EpisodeRepository episodeRepository;
   private final Clock clock;
   private final PlatformTransactionManager transactionManager;
+  private final ContentCacheEvictor cacheEvictor;
 
   @Transactional
   public EpisodeDetailResponse register(Long webtoonId, Long userId, EpisodeCreateRequest request) {
@@ -66,6 +68,8 @@ public class EpisodeCommandService {
       }
       throw e;
     }
+    // 커밋된 뒤에 그 작품의 회차 캐시와 그 요일의 목록 캐시를 지운다
+    cacheEvictor.evictAfterCommit(webtoonId, webtoon.getWeekday(), null);
     return EpisodeDetailResponse.from(webtoonId, episode);
   }
 
@@ -105,6 +109,11 @@ public class EpisodeCommandService {
       episode.replaceImages(images);
     }
     episodeRepository.flush();
+    // 커밋된 뒤에 캐시를 지운다. 이미지를 바꿨으면 그 회차의 이미지 캐시도 지운다
+    cacheEvictor.evictAfterCommit(
+        webtoonId,
+        episode.getWebtoon().getWeekday(),
+        request.images() != null ? episode.getId() : null);
     return EpisodeDetailResponse.from(webtoonId, episode);
   }
 

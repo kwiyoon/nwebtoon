@@ -131,6 +131,11 @@ public class Episode {
 
   /** 요청 시각 기준 열람 상태. 가격 0이거나 무료 전환 시각이 지났으면 무료. */
   public EpisodeAccess accessAt(LocalDateTime now) {
+    return accessOf(price, freeAt, now);
+  }
+
+  /** 열람 상태 규칙. 엔티티와 캐시에 담은 원본 값이 같은 규칙으로 판단하도록 한 곳에 둔다. */
+  public static EpisodeAccess accessOf(int price, LocalDateTime freeAt, LocalDateTime now) {
     return price == 0 || !freeAt.isAfter(now) ? EpisodeAccess.FREE : EpisodeAccess.PAID;
   }
 

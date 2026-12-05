@@ -22,6 +22,28 @@ services:
     cpus: 2.0
     mem_limit: 2g
 
+  # 조회 API 캐시. 캐시 전용이라 디스크에 남기지 않고, 256MB가 차면 가장 오래 안 쓴 키부터 지운다
+  redis:
+    image: redis:7.4
+    command:
+      - redis-server
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    # 앱과 redis_exporter는 compose 내부 네트워크로만 접근한다. 호스트 포트는 열지 않는다 (맥에 띄운 로컬 Redis 6379와 부딪히지 않게)
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    cpus: 1.0
+    mem_limit: 512m
+
   # 개발 전용 DB. 데이터를 디스크에 남기지 않는 휘발성이라 지워져도 된다
   # 개발할 때만 켠다: docker compose --profile dev up -d mysql-dev
   mysql-dev:
@@ -54,11 +76,19 @@ services:
       DB_PASSWORD: ${MYSQL_PASSWORD}
       # 알림 스케줄러를 끄고 켜는 스위치 (기본은 켬)
       NWEBTOON_NOTIFICATION_SCHEDULER_ENABLED: ${NWEBTOON_NOTIFICATION_SCHEDULER_ENABLED:-true}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # 조회 API 캐시를 끄고 켜는 스위치 (기본은 켬)
+      NWEBTOON_CACHE_ENABLED: ${NWEBTOON_CACHE_ENABLED:-true}
+      # 캐시 만료 시간 흔들림(지터) 스위치. 켠 것과 끈 것을 비교 측정할 때 쓴다
+      NWEBTOON_CACHE_TTL_JITTER_ENABLED: ${NWEBTOON_CACHE_TTL_JITTER_ENABLED:-true}
     ports:
       - "8080:8080"
     depends_on:
       mysql:
         condition: service_healthy
+      # Redis는 앱에 필수가 아니다. Redis 컨테이너가 뜨지 못해도 앱은 DB로 답하며 시작해야 하므로
+      # redis에 대한 depends_on은 두지 않는다
     cpus: 2.0
     mem_limit: 1g
 
@@ -92,6 +122,17 @@ services:
       MYSQLD_EXPORTER_PASSWORD: ${MYSQL_ROOT_PASSWORD}
     depends_on:
       mysql:
+        condition: service_healthy
+    cpus: 0.25
+    mem_limit: 128m
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    profiles: ["monitoring"]
+    command:
+      - --redis.addr=redis://redis:6379
+    depends_on:
+      redis:
         condition: service_healthy
     cpus: 0.25
     mem_limit: 128m
