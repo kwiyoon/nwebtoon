@@ -80,6 +80,14 @@ public class ContentCacheEvictor {
             evictKey(EpisodeImagesCache.NAME, () -> episodeImagesCache.evict(imagesEpisodeId));
           }
         };
+    Runnable evictLocal =
+        () -> {
+          webtoonEpisodesCache.evictLocal(webtoonId);
+          weekdayWebtoonsCache.evictLocal(weekday);
+          if (imagesEpisodeId != null) {
+            episodeImagesCache.evictLocal(imagesEpisodeId);
+          }
+        };
     Runnable evictTwice =
         () -> {
           evict.run();
@@ -97,7 +105,15 @@ public class ContentCacheEvictor {
         new TransactionSynchronization() {
           @Override
           public void afterCommit() {
-            evictTwice.run();
+            // 앱 메모리 삭제는 Redis를 거치지 않아 가벼우므로 바로 한다
+            evictLocal.run();
+            // JDBC 커넥션은 afterCommit 콜백이 모두 끝난 뒤에야 풀로 돌아간다. Redis가 느릴 때(키 3개 x 최대 100ms)
+            // 이미 커밋된 DB 커넥션을 붙잡고 있지 않도록, 첫 번째 Redis 삭제는 요청 스레드 밖에서 한다
+            try {
+              scheduler.execute(evictTwice);
+            } catch (RuntimeException e) {
+              log.warn("첫 번째 캐시 삭제 예약 실패: webtoonId={}, 원인={}", webtoonId, e.toString());
+            }
           }
         });
   }

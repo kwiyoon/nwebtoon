@@ -293,10 +293,18 @@ class ReadCacheTest {
                     "{\"title\":\"고친 제목\",\"images\":[{\"url\":\"https://img/new.jpg\",\"width\":5,\"height\":5}]}"))
         .andExpect(status().isOk());
 
-    assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
-    assertThat(redis.hasKey("episode-images:7101")).isFalse();
-    assertThat(redis.hasKey("weekday-webtoons:TUE")).isFalse();
-    detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("고친 제목"));
+    // 첫 Redis 삭제는 커밋 콜백 밖의 별도 스레드에서 이뤄지므로 잠시 기다린다
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> {
+          assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
+          assertThat(redis.hasKey("episode-images:7101")).isFalse();
+          assertThat(redis.hasKey("weekday-webtoons:TUE")).isFalse();
+        });
+    await()
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(
+            () -> detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("고친 제목")));
     view(11)
         .andExpect(jsonPath("$.images.length()").value(1))
         .andExpect(jsonPath("$.images[0].url").value("https://img/new.jpg"));
@@ -316,8 +324,12 @@ class ReadCacheTest {
                 .content(
                     "{\"title\":\"고친 제목\",\"images\":[{\"url\":\"https://img/new.jpg\",\"width\":5,\"height\":5}]}"))
         .andExpect(status().isOk());
-    assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
-    assertThat(redis.hasKey("episode-images:7101")).isFalse();
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> {
+          assertThat(redis.hasKey("webtoon-episodes:102")).isFalse();
+          assertThat(redis.hasKey("episode-images:7101")).isFalse();
+        });
 
     // 지우기 직전에 옛 값을 읽던 요청이 첫 삭제 뒤에 옛 값을 채운 상황
     redis.opsForValue().set("webtoon-episodes:102", "stale", Duration.ofSeconds(50));
@@ -494,8 +506,11 @@ class ReadCacheTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"title\":\"고친 제목\"}"))
         .andExpect(status().isOk());
-    // 5초 만료를 기다리지 않고 바로 새 제목이 보여야 한다
-    detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("고친 제목"));
+    // 5초 만료를 기다리지 않고 새 제목이 보여야 한다. Redis 삭제가 별도 스레드에서 끝난 뒤에는 앞단도 다시 지워진다
+    await()
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(
+            () -> detail(2001).andExpect(jsonPath("$.episodes.items[1].title").value("고친 제목")));
   }
 
   @Test
