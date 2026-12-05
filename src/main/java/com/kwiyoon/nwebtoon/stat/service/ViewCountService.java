@@ -2,7 +2,6 @@ package com.kwiyoon.nwebtoon.stat.service;
 
 import com.kwiyoon.nwebtoon.stat.dto.WebtoonViewCount;
 import com.kwiyoon.nwebtoon.stat.repository.DailyWebtoonViewRepository;
-import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -15,12 +14,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class ViewCountService {
 
   private final DailyWebtoonViewRepository dailyWebtoonViewRepository;
-  private final Clock clock;
 
-  /** 오늘 그 작품의 조회수 +1. */
+  /** 그날 그 작품의 조회수에 n을 더한다. 행이 없으면 만든다. */
   @Transactional
-  public void increase(Long webtoonId) {
-    dailyWebtoonViewRepository.increase(LocalDate.now(clock), webtoonId);
+  public void add(LocalDate date, long webtoonId, long n) {
+    dailyWebtoonViewRepository.upsertViews(date, webtoonId, n);
   }
 
   /** 그날 조회수 상위 limit개. */
