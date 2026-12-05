@@ -80,14 +80,6 @@ public class ContentCacheEvictor {
             evictKey(EpisodeImagesCache.NAME, () -> episodeImagesCache.evict(imagesEpisodeId));
           }
         };
-    Runnable evictLocal =
-        () -> {
-          webtoonEpisodesCache.evictLocal(webtoonId);
-          weekdayWebtoonsCache.evictLocal(weekday);
-          if (imagesEpisodeId != null) {
-            episodeImagesCache.evictLocal(imagesEpisodeId);
-          }
-        };
     Runnable evictTwice =
         () -> {
           evict.run();
@@ -105,10 +97,9 @@ public class ContentCacheEvictor {
         new TransactionSynchronization() {
           @Override
           public void afterCommit() {
-            // 앱 메모리 삭제는 Redis를 거치지 않아 가벼우므로 바로 한다
-            evictLocal.run();
-            // JDBC 커넥션은 afterCommit 콜백이 모두 끝난 뒤에야 풀로 돌아간다. Redis가 느릴 때(키 3개 x 최대 100ms)
-            // 이미 커밋된 DB 커넥션을 붙잡고 있지 않도록, 첫 번째 Redis 삭제는 요청 스레드 밖에서 한다
+            // 앞단(Caffeine) 삭제는 같은 키를 불러오는 중이면 그 불러오기가 끝나기를 기다린다. 불러오기가 Redis나 DB 커넥션을
+            // 기다리는 중일 수 있어서, 앞단 삭제도 요청 스레드에서 하지 않고 삭제 스레드에서 Redis 삭제 뒤에 한다. 이미 커밋된 DB
+            // 커넥션을 붙잡고 있지 않도록 요청 스레드는 예약만 하고 돌아온다
             try {
               scheduler.execute(evictTwice);
             } catch (RuntimeException e) {

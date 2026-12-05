@@ -42,16 +42,16 @@ public class WeekdayWebtoonsCache {
     local.warm(weekday, force);
   }
 
-  /** Redis를 먼저 지우고 이 서버의 앞단을 지운다. 순서가 반대면 그 사이에 앞단이 Redis의 옛 값을 다시 가져올 수 있다. */
+  /**
+   * Redis를 먼저 지우고 이 서버의 앞단을 지운다. 순서가 반대면 그 사이에 앞단이 Redis의 옛 값을 다시 가져올 수 있다. Redis 삭제가 실패해도 앞단은 지운다.
+   * 같은 키를 불러오는 중이면 앞단 삭제가 그 불러오기를 기다리므로 요청 스레드에서 부르지 않는다.
+   */
   public boolean evict(Weekday weekday) {
-    boolean evicted = client.evict(NAME, weekday.name());
-    local.invalidate(weekday);
-    return evicted;
-  }
-
-  /** 이 서버의 앞단에서만 그 키를 지운다. Redis를 건드리지 않아 요청 스레드에서 불러도 가볍다. */
-  public void evictLocal(Weekday weekday) {
-    local.invalidate(weekday);
+    try {
+      return client.evict(NAME, weekday.name());
+    } finally {
+      local.invalidate(weekday);
+    }
   }
 
   /** 이 서버의 앞단만 모두 비운다. 테스트 사이에 값이 남지 않게 하는 용도다. */
