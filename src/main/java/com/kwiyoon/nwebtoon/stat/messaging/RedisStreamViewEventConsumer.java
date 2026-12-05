@@ -1,0 +1,304 @@
+package com.kwiyoon.nwebtoon.stat.messaging;
+
+import com.kwiyoon.nwebtoon.common.cache.WarnThrottle;
+import com.kwiyoon.nwebtoon.common.time.TimeConfig;
+import com.kwiyoon.nwebtoon.stat.dto.DailyViewKey;
+import com.kwiyoon.nwebtoon.stat.service.ViewCountService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.connection.RedisStreamCommands.XClaimOptions;
+import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.PendingMessage;
+import org.springframework.data.redis.connection.stream.PendingMessages;
+import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.RecordId;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.StreamOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+
+/**
+ * Redis Streams에서 조회 사건을 묶어 받아 조회수에 반영하는 어댑터. 서버마다 하나씩 같은 소비자 그룹에 들어가고, 그룹이 한 사건을 한 소비자에게만 나눠 준다.
+ *
+ * <p>1초마다 최대 1,000건씩 가져와 (날짜, 작품)별로 합친 뒤 한 트랜잭션에서 +N 한다. 바로바로 소비하면 몇 건씩 가져가 커밋이 다시 초당 수백 번이 되므로 일부러
+ * 모았다 가져간다. DB에 커밋한 뒤에 처리 확인하고 지운다. 그 사이 죽으면 다시 받아 한 번 더 더해질 수 있다 (조회수 오차로 허용).
+ *
+ * <p>받아 간 소비자가 죽어 처리 확인을 못 한 사건은 일정 시간 뒤 다른 소비자가 이어받는다. 같은 사건이 여러 번 배달돼도 실패하면 로그를 남기고 넘긴다 (깨진 사건이
+ * 끝없이 도는 것을 막음).
+ */
+@Slf4j
+@Component
+@ConditionalOnExpression(
+    "${nwebtoon.view-count.stream.enabled:true} and ${nwebtoon.view-count.consumer.enabled:true}")
+public class RedisStreamViewEventConsumer {
+
+  private static final String GROUP = "view-count";
+
+  private final StringRedisTemplate redis;
+  private final ViewCountService viewCountService;
+  private final Clock clock;
+  private final String streamKey;
+  private final String consumerName;
+  private final Duration interval;
+  private final int batchSize;
+  private final Duration claimIdle;
+  private final Duration claimInterval;
+  private final long maxDeliveries;
+
+  private final Counter consumed;
+  private final Counter droppedInvalid;
+  private final Counter droppedRetries;
+  private final Timer reflectDelay;
+  private final AtomicLong streamLength = new AtomicLong();
+  private final AtomicLong streamMemory = new AtomicLong();
+  private final WarnThrottle warnThrottle = new WarnThrottle(TimeUnit.SECONDS.toNanos(10));
+
+  private volatile boolean groupReady;
+  private long lastClaimNanos;
+  private ScheduledExecutorService executor;
+
+  public RedisStreamViewEventConsumer(
+      StringRedisTemplate redis,
+      ViewCountService viewCountService,
+      Clock clock,
+      MeterRegistry registry,
+      @Value("${nwebtoon.view-count.stream.key:episode-viewed}") String streamKey,
+      @Value("${nwebtoon.view-count.consumer.interval:1s}") Duration interval,
+      @Value("${nwebtoon.view-count.consumer.batch-size:1000}") int batchSize,
+      @Value("${nwebtoon.view-count.consumer.claim-idle:30s}") Duration claimIdle,
+      @Value("${nwebtoon.view-count.consumer.claim-interval:10s}") Duration claimInterval,
+      @Value("${nwebtoon.view-count.consumer.max-deliveries:3}") long maxDeliveries) {
+    this.redis = redis;
+    this.viewCountService = viewCountService;
+    this.clock = clock;
+    this.streamKey = streamKey;
+    this.consumerName = hostName() + "-" + UUID.randomUUID().toString().substring(0, 8);
+    this.interval = interval;
+    this.batchSize = batchSize;
+    this.claimIdle = claimIdle;
+    this.claimInterval = claimInterval;
+    this.maxDeliveries = maxDeliveries;
+    this.consumed = Counter.builder("view.count.consumed").register(registry);
+    this.droppedInvalid =
+        Counter.builder("view.count.dropped").tag("reason", "invalid").register(registry);
+    this.droppedRetries =
+        Counter.builder("view.count.dropped").tag("reason", "retries").register(registry);
+    this.reflectDelay = Timer.builder("view.count.reflect.delay").register(registry);
+    Gauge.builder("view.stream.length", streamLength, AtomicLong::get).register(registry);
+    Gauge.builder("view.stream.memory", streamMemory, AtomicLong::get)
+        .baseUnit("bytes")
+        .register(registry);
+  }
+
+  @PostConstruct
+  void start() {
+    executor =
+        Executors.newSingleThreadScheduledExecutor(r -> {
+          Thread t = new Thread(r, "view-event-consumer");
+          t.setDaemon(true);
+          return t;
+        });
+    lastClaimNanos = System.nanoTime();
+    long ms = interval.toMillis();
+    executor.scheduleWithFixedDelay(this::tick, ms, ms, TimeUnit.MILLISECONDS);
+  }
+
+  @PreDestroy
+  void stop() {
+    executor.shutdownNow();
+  }
+
+  void tick() {
+    try {
+      ensureGroup();
+      StreamOperations<String, Object, Object> ops = redis.opsForStream();
+      if (System.nanoTime() - lastClaimNanos >= claimInterval.toNanos()) {
+        lastClaimNanos = System.nanoTime();
+        reclaim(ops);
+        observeStream(ops);
+      }
+      // 쌓인 게 많으면 1,000건씩 끊어 비울 때까지 처리한다
+      while (true) {
+        List<MapRecord<String, Object, Object>> records =
+            ops.read(
+                Consumer.from(GROUP, consumerName),
+                StreamReadOptions.empty().count(batchSize),
+                StreamOffset.create(streamKey, ReadOffset.lastConsumed()));
+        if (records == null || records.isEmpty()) {
+          break;
+        }
+        process(ops, records);
+        if (records.size() < batchSize) {
+          break;
+        }
+      }
+    } catch (RuntimeException e) {
+      // Redis가 재시작되면 스트림과 그룹이 함께 사라지므로 다음에 다시 만든다
+      groupReady = false;
+      if (warnThrottle.tryAcquire()) {
+        log.warn("조회 사건을 받지 못함: {}", e.toString());
+      }
+    }
+  }
+
+  private void ensureGroup() {
+    if (groupReady) {
+      return;
+    }
+    try {
+      byte[] key = streamKey.getBytes(StandardCharsets.UTF_8);
+      redis.execute(
+          (RedisCallback<String>)
+              c -> c.streamCommands().xGroupCreate(key, GROUP, ReadOffset.from("0"), true));
+    } catch (RuntimeException e) {
+      if (!String.valueOf(e.getMessage()).contains("BUSYGROUP")
+          && !(e.getCause() != null
+              && String.valueOf(e.getCause().getMessage()).contains("BUSYGROUP"))) {
+        throw e;
+      }
+    }
+    groupReady = true;
+  }
+
+  /** 처리 확인 없이 오래 남은 사건을 이어받는다. 이미 여러 번 배달된 사건은 넘긴다. */
+  private void reclaim(StreamOperations<String, Object, Object> ops) {
+    PendingMessages pending =
+        ops.pending(streamKey, GROUP, Range.unbounded(), batchSize, claimIdle);
+    List<RecordId> toClaim = new ArrayList<>();
+    List<RecordId> toDrop = new ArrayList<>();
+    for (PendingMessage m : pending) {
+      (m.getTotalDeliveryCount() >= maxDeliveries ? toDrop : toClaim).add(m.getId());
+    }
+    if (!toDrop.isEmpty()) {
+      done(ops, toDrop);
+      droppedRetries.increment(toDrop.size());
+      log.warn("{}번 넘게 배달돼도 처리되지 않은 조회 사건 {}건을 넘김", maxDeliveries, toDrop.size());
+    }
+    if (!toClaim.isEmpty()) {
+      List<MapRecord<String, Object, Object>> claimed =
+          ops.claim(
+              streamKey,
+              GROUP,
+              consumerName,
+              XClaimOptions.minIdle(claimIdle).ids(toClaim.toArray(RecordId[]::new)));
+      if (!claimed.isEmpty()) {
+        process(ops, claimed);
+      }
+    }
+  }
+
+  private void process(
+      StreamOperations<String, Object, Object> ops,
+      List<MapRecord<String, Object, Object>> records) {
+    Map<DailyViewKey, Long> counts = new HashMap<>();
+    Map<DailyViewKey, List<RecordId>> idsByKey = new HashMap<>();
+    Map<DailyViewKey, List<Instant>> occurredByKey = new HashMap<>();
+    List<RecordId> invalid = new ArrayList<>();
+    for (MapRecord<String, Object, Object> record : records) {
+      ViewEventMessage message;
+      try {
+        message = ViewEventMessage.from(record.getValue());
+      } catch (IllegalArgumentException e) {
+        invalid.add(record.getId());
+        continue;
+      }
+      // 조회 날짜는 처리한 시각이 아니라 조회가 일어난 시각 기준 (자정 직전 조회가 다음 날로 넘어가지 않게)
+      DailyViewKey key =
+          new DailyViewKey(
+              LocalDate.ofInstant(message.occurredAt(), TimeConfig.ZONE), message.webtoonId());
+      counts.merge(key, 1L, Long::sum);
+      idsByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(record.getId());
+      occurredByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(message.occurredAt());
+    }
+    if (!invalid.isEmpty()) {
+      done(ops, invalid);
+      droppedInvalid.increment(invalid.size());
+      log.warn("읽을 수 없는 조회 사건 {}건을 넘김", invalid.size());
+    }
+    if (counts.isEmpty()) {
+      return;
+    }
+    List<RecordId> applied = new ArrayList<>();
+    List<DailyViewKey> appliedKeys = new ArrayList<>();
+    try {
+      viewCountService.addAll(counts);
+      appliedKeys.addAll(counts.keySet());
+    } catch (RuntimeException e) {
+      // 한 작품 때문에 묶음 전체가 실패하지 않게 (날짜, 작품)마다 따로 다시 시도한다. 실패한 것은 처리 확인하지 않고 남겨 이어받기로 다시 시도한다
+      if (warnThrottle.tryAcquire()) {
+        log.warn("조회수 묶음 반영 실패, 작품별로 다시 시도: {}", e.toString());
+      }
+      counts.forEach((key, n) -> {
+        try {
+          viewCountService.add(key.date(), key.webtoonId(), n);
+          appliedKeys.add(key);
+        } catch (RuntimeException each) {
+          log.warn("조회수 반영 실패 {}: {}", key, each.toString());
+        }
+      });
+    }
+    appliedKeys.forEach(key -> applied.addAll(idsByKey.get(key)));
+    if (applied.isEmpty()) {
+      return;
+    }
+    done(ops, applied);
+    consumed.increment(applied.size());
+    // 반영 지연 = 조회가 일어난 시각부터 DB에 커밋될 때까지
+    var now = clock.instant();
+    for (DailyViewKey key : appliedKeys) {
+      occurredByKey.get(key).forEach(t -> reflectDelay.record(Duration.between(t, now)));
+    }
+  }
+
+  /** 처리 확인하고 바로 지운다. 그날 합계는 DB가 들고 있으므로 스트림에는 아직 처리 안 된 사건만 둔다. */
+  private void done(StreamOperations<String, Object, Object> ops, List<RecordId> ids) {
+    RecordId[] array = ids.toArray(RecordId[]::new);
+    ops.acknowledge(streamKey, GROUP, array);
+    ops.delete(streamKey, array);
+  }
+
+  private void observeStream(StreamOperations<String, Object, Object> ops) {
+    Long size = ops.size(streamKey);
+    streamLength.set(size == null ? 0 : size);
+    byte[] key = streamKey.getBytes(StandardCharsets.UTF_8);
+    Object usage =
+        redis.execute(
+            (RedisCallback<Object>)
+                c -> c.execute("MEMORY", "USAGE".getBytes(StandardCharsets.UTF_8), key));
+    streamMemory.set(usage instanceof Number n ? n.longValue() : 0);
+  }
+
+  private static String hostName() {
+    try {
+      return InetAddress.getLocalHost().getHostName();
+    } catch (Exception e) {
+      return "app";
+    }
+  }
+}

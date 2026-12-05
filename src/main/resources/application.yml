@@ -49,6 +49,29 @@ nwebtoon:
       top-webtoons: ${NWEBTOON_CACHE_WARMUP_TOP_WEBTOONS:20}
       # 미리 채우기 실행 간격. 공개 임박 키는 매번 다시 읽어 만료 시간을 새로 준다
       interval: ${NWEBTOON_CACHE_WARMUP_INTERVAL:10s}
+  view-count:
+    stream:
+      # 조회수를 Redis Streams로 보내 묶어 반영한다. 끄면 회차 보기 요청 안에서 바로 DB에 +1 (전후 비교용)
+      enabled: ${NWEBTOON_VIEW_COUNT_STREAM_ENABLED:true}
+      key: episode-viewed
+      # DB가 멈춰 처리 못 한 사건이 쌓일 때 Redis 메모리를 지키는 상한. 넘치면 오래된 것부터 잘린다
+      max-length: ${NWEBTOON_VIEW_COUNT_STREAM_MAX_LENGTH:500000}
+      # Redis로 보낼 사건을 잠시 담는 대기열. 차면 앱 메모리로 돌린다
+      send-queue-size: 10000
+    consumer:
+      # 이 간격마다 쌓인 사건을 묶어 가져가 커밋 한 번으로 반영한다
+      interval: 1s
+      batch-size: 1000
+      # 처리 확인 없이 이 시간이 지난 사건은 다른 소비자가 이어받는다
+      claim-idle: 30s
+      claim-interval: 10s
+      # 이만큼 배달돼도 처리되지 않으면 로그를 남기고 넘긴다
+      max-deliveries: 3
+    fallback:
+      # Redis로 보내지 못해 앱 메모리에 모은 조회수를 DB에 반영하는 간격
+      flush-interval: 5s
+    # 다음 날 조회수 행을 미리 만드는 시각
+    prepare-rows-at: "04:00"
 
 management:
   health:
@@ -67,6 +90,7 @@ management:
       percentiles-histogram:
         http.server.requests: true
         notification.delivery.delay: true
+        view.count.reflect.delay: true
 
 server:
   tomcat:
