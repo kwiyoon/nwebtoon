@@ -121,4 +121,74 @@ class ForcedWarmupFreshTtlTest {
       pool.shutdownNow();
     }
   }
+
+  @Test
+  @DisplayName("[#19-AC6] 강제 미리 채우기는 한 키의 불러오기가 붙잡혀 있어도 뒤 키의 Redis 만료 시간을 새로 잡는다")
+  void forcedWarmupDoesNotDelayLaterKeys() throws Exception {
+    redis.opsForValue().set(CACHE + ":11", "\"old\"", Duration.ofSeconds(5));
+    redis.opsForValue().set(CACHE + ":12", "\"old\"", Duration.ofSeconds(5));
+
+    RedisCacheClient client =
+        new RedisCacheClient(
+            redis, JsonMapper.builder().build(), new SimpleMeterRegistry(), true, true);
+    CountDownLatch readerEntered = new CountDownLatch(1);
+    CountDownLatch releaseReader = new CountDownLatch(1);
+
+    TwoLevelCache<Long, String> cache =
+        new TwoLevelCache<>(
+            true,
+            (key, path) -> {
+              if (path == LoadPath.REQUEST && key == 11L) {
+                // 키 A의 독자 불러오기만 붙잡아 둔다
+                readerEntered.countDown();
+                try {
+                  releaseReader.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+              }
+              return client.get(
+                  CACHE,
+                  String.valueOf(key),
+                  String.class,
+                  Duration.ofSeconds(50),
+                  path,
+                  () -> "db-" + key);
+            },
+            100,
+            Duration.ofSeconds(30),
+            Duration.ofSeconds(60),
+            Runnable::run,
+            Ticker.systemTicker());
+
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<String> reader = pool.submit(() -> cache.get(11L));
+      assertThat(readerEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+      // 한 스레드가 A, B 순서로 강제 미리 채운다. A의 앞단 갱신에서 기다리면 B가 늦어진다
+      Future<?> warmup =
+          pool.submit(() -> {
+            cache.warm(11L, true);
+            cache.warm(12L, true);
+          });
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      Long ttl = redis.getExpire(CACHE + ":12", TimeUnit.SECONDS);
+      while (ttl != null && ttl < 44 && System.nanoTime() < deadline) {
+        Thread.sleep(20);
+        ttl = redis.getExpire(CACHE + ":12", TimeUnit.SECONDS);
+      }
+      // A의 불러오기가 아직 붙잡혀 있는데 B의 만료 시간은 이미 새로 잡혔다
+      assertThat(readerEntered.getCount()).isZero();
+      assertThat(reader.isDone()).isFalse();
+      assertThat(ttl).isGreaterThanOrEqualTo(44);
+
+      releaseReader.countDown();
+      warmup.get(5, TimeUnit.SECONDS);
+      reader.get(5, TimeUnit.SECONDS);
+    } finally {
+      releaseReader.countDown();
+      pool.shutdownNow();
+    }
+  }
 }

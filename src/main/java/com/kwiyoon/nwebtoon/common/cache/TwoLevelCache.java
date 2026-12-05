@@ -146,8 +146,32 @@ public class TwoLevelCache<K, V> {
     } else {
       value = loadShared(key, LoadPath.WARMUP);
     }
-    if (value != null) {
+    if (value == null) {
+      return;
+    }
+    if (force) {
+      putLocalWithoutWaiting(key, value);
+    } else {
       local.asMap().put(key, value);
+    }
+  }
+
+  /**
+   * 강제 미리 채우기의 앞단 갱신. Redis에는 이미 새 만료 시간으로 담았으므로 앞단 갱신은 못 해도 된다. Caffeine의 put은 같은 키를 불러오는 중이면 그
+   * 불러오기가 끝나기를 기다리는데, 미리 채우기는 한 스레드에서 키를 차례로 처리하므로 여기서 기다리면 뒤 키의 Redis 갱신까지 늦어진다. 그래서 같은 키를 불러오는
+   * 중이면 앞단 갱신을 건너뛴다(그 불러오기가 Redis의 새 값을 읽거나 곧 만료돼 다시 불러온다). 아니면 진행 중 표시를 먼저 달고 값을 채워 둔 채로 넣어, 그 사이에
+   * 시작한 불러오기가 이 값을 그대로 받아 가므로 서로 기다리지 않는다.
+   */
+  private void putLocalWithoutWaiting(K key, V value) {
+    CompletableFuture<V> mine = new CompletableFuture<>();
+    if (inFlight.putIfAbsent(key, mine) != null) {
+      return;
+    }
+    mine.complete(value);
+    try {
+      local.asMap().put(key, value);
+    } finally {
+      inFlight.remove(key, mine);
     }
   }
 
