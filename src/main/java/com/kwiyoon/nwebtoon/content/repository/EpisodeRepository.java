@@ -83,7 +83,9 @@ public interface EpisodeRepository extends JpaRepository<Episode, Long> {
   @Query(
       "select e.id as episodeId, e.webtoon.id as webtoonId, e.webtoon.weekday as weekday,"
           + " e.webtoon.subscriberCount as subscriberCount, e.openAt as openAt"
-          + " from Episode e where e.openAt > :from and e.openAt <= :to")
+          // 아직 공개 전인 회차는 알림을 보낸 적이 없으므로 notifiedAt is null 조건은 결과를 바꾸지 않는다.
+          // (notified_at, open_at) 인덱스를 타게 하려는 조건이다. 빼면 모든 작품의 회차 인덱스를 훑는다
+          + " from Episode e where e.notifiedAt is null and e.openAt > :from and e.openAt <= :to")
   List<OpeningSoon> findOpeningBetween(LocalDateTime from, LocalDateTime to);
 
   interface OpeningSoon {
