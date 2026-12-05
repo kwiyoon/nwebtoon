@@ -21,11 +21,11 @@ public interface DailyWebtoonViewRepository
       nativeQuery = true)
   int upsertViews(LocalDate viewDate, long webtoonId, long n);
 
-  /** 그날 조회수 상위 작품. 조회수가 같으면 작품 번호 순. */
+  /** 그날 조회수 상위 작품. 조회수가 같으면 작품 번호 순. 미리 0으로 만들어 둔 행은 빼고 본다. */
   @Query(
       value =
           "SELECT webtoon_id AS webtoonId, view_count AS viewCount FROM daily_webtoon_views"
-              + " WHERE view_date = :viewDate ORDER BY view_count DESC, webtoon_id LIMIT :limit",
+              + " WHERE view_date = :viewDate AND view_count > 0 ORDER BY view_count DESC, webtoon_id LIMIT :limit",
       nativeQuery = true)
   List<TopView> findTop(LocalDate viewDate, int limit);
 
