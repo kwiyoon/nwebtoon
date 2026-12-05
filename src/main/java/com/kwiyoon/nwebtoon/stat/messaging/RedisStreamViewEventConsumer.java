@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.RedisStreamCommands.XClaimOptions;
 import org.springframework.data.redis.connection.stream.Consumer;
@@ -47,11 +48,11 @@ import org.springframework.stereotype.Component;
 /**
  * Redis Streams에서 조회 사건을 묶어 받아 조회수에 반영하는 어댑터. 서버마다 하나씩 같은 소비자 그룹에 들어가고, 그룹이 한 사건을 한 소비자에게만 나눠 준다.
  *
- * <p>1초마다 최대 1,000건씩 가져와 (날짜, 작품)별로 합친 뒤 한 트랜잭션에서 +N 한다. 바로바로 소비하면 몇 건씩 가져가 커밋이 다시 초당 수백 번이 되므로 일부러
- * 모았다 가져간다. DB에 커밋한 뒤에 처리 확인하고 지운다. 그 사이 죽으면 다시 받아 한 번 더 더해질 수 있다 (조회수 오차로 허용).
+ * <p>1초마다 쌓인 사건을 1,000건씩 묶어 가져와 (날짜, 작품)별로 합친 뒤 묶음마다 한 트랜잭션에서 +N 한다. 바로바로 소비하면 몇 건씩 가져가 커밋이 다시 초당
+ * 수백 번이 되므로 일부러 모았다 가져간다. DB에 커밋한 뒤에 처리 확인하고 지운다. 그 사이 죽으면 다시 받아 한 번 더 더해질 수 있다 (조회수 오차로 허용).
  *
- * <p>받아 간 소비자가 죽어 처리 확인을 못 한 사건은 일정 시간 뒤 다른 소비자가 이어받는다. 같은 사건이 여러 번 배달돼도 실패하면 로그를 남기고 넘긴다 (깨진 사건이
- * 끝없이 도는 것을 막음).
+ * <p>받아 간 소비자가 죽어 처리 확인을 못 한 사건은 일정 시간 뒤 다른 소비자가 이어받는다. 없는 작품처럼 다시 해도 안 되는 사건은 바로 넘기고, DB 일시 오류로
+ * 실패한 사건은 남겨 다시 시도한다.
  */
 @Slf4j
 @Component
@@ -104,10 +105,12 @@ public class RedisStreamViewEventConsumer {
   private final Duration claimIdle;
   private final Duration claimInterval;
   private final long maxDeliveries;
+  private final int maxBatchesPerTick;
 
   private final Counter consumed;
   private final Counter droppedInvalid;
   private final Counter droppedRetries;
+  private final Counter droppedPermanent;
   private final Timer reflectDelay;
   private final AtomicLong streamLength = new AtomicLong();
   private final AtomicLong streamMemory = new AtomicLong();
@@ -127,7 +130,8 @@ public class RedisStreamViewEventConsumer {
       @Value("${nwebtoon.view-count.consumer.batch-size:1000}") int batchSize,
       @Value("${nwebtoon.view-count.consumer.claim-idle:30s}") Duration claimIdle,
       @Value("${nwebtoon.view-count.consumer.claim-interval:10s}") Duration claimInterval,
-      @Value("${nwebtoon.view-count.consumer.max-deliveries:3}") long maxDeliveries) {
+      @Value("${nwebtoon.view-count.consumer.max-deliveries:120}") long maxDeliveries,
+      @Value("${nwebtoon.view-count.consumer.max-batches-per-tick:10}") int maxBatchesPerTick) {
     this.redis = redis;
     this.viewCountService = viewCountService;
     this.clock = clock;
@@ -138,11 +142,14 @@ public class RedisStreamViewEventConsumer {
     this.claimIdle = claimIdle;
     this.claimInterval = claimInterval;
     this.maxDeliveries = maxDeliveries;
+    this.maxBatchesPerTick = maxBatchesPerTick;
     this.consumed = Counter.builder("view.count.consumed").register(registry);
     this.droppedInvalid =
         Counter.builder("view.count.dropped").tag("reason", "invalid").register(registry);
     this.droppedRetries =
         Counter.builder("view.count.dropped").tag("reason", "retries").register(registry);
+    this.droppedPermanent =
+        Counter.builder("view.count.dropped").tag("reason", "permanent").register(registry);
     this.reflectDelay = Timer.builder("view.count.reflect.delay").register(registry);
     Gauge.builder("view.stream.length", streamLength, AtomicLong::get).register(registry);
     Gauge.builder("view.stream.memory", streamMemory, AtomicLong::get)
@@ -172,15 +179,10 @@ public class RedisStreamViewEventConsumer {
     try {
       ensureGroup();
       StreamOperations<String, Object, Object> ops = redis.opsForStream();
-      if (System.nanoTime() - lastClaimNanos >= claimInterval.toNanos()) {
-        lastClaimNanos = System.nanoTime();
-        reclaim(ops);
-        trimProcessed();
-        observeStream(ops);
-      }
-
-      // 쌓인 게 많으면 1,000건씩 끊어 비울 때까지 처리한다
-      while (true) {
+      // 쌓인 게 많으면 1,000건씩 끊어 처리한다. 사건이 쉬지 않고 들어와도 이어받기·정리가 굶지 않게 묶음마다 확인하고,
+      // 한 주기에 처리할 묶음 수에 상한을 둔다
+      for (int i = 0; i < maxBatchesPerTick; i++) {
+        maintainIfDue(ops);
         List<MapRecord<String, Object, Object>> records =
             ops.read(
                 Consumer.from(GROUP, consumerName),
@@ -189,8 +191,8 @@ public class RedisStreamViewEventConsumer {
         if (records == null || records.isEmpty()) {
           break;
         }
-        process(ops, records);
-        if (records.size() < batchSize) {
+        // DB가 일시적으로 실패하면 이번 주기는 멈추고 다음 주기에 다시 한다 (같은 커넥션 풀에 재시도를 쏟지 않게)
+        if (!process(ops, records) || records.size() < batchSize) {
           break;
         }
       }
@@ -201,6 +203,17 @@ public class RedisStreamViewEventConsumer {
         log.warn("조회 사건을 받지 못함: {}", e.toString());
       }
     }
+  }
+
+  /** 이어받기·정리·지표 재기는 주기마다 한 번. 새 사건 읽기 루프 안에서도 확인해 계속 몰려도 미뤄지지 않는다. */
+  private void maintainIfDue(StreamOperations<String, Object, Object> ops) {
+    if (System.nanoTime() - lastClaimNanos < claimInterval.toNanos()) {
+      return;
+    }
+    lastClaimNanos = System.nanoTime();
+    reclaim(ops);
+    trimProcessed();
+    observeStream(ops);
   }
 
   private void ensureGroup() {
@@ -222,7 +235,10 @@ public class RedisStreamViewEventConsumer {
     groupReady = true;
   }
 
-  /** 처리 확인 없이 오래 남은 사건을 이어받는다. 이미 여러 번 배달된 사건은 넘긴다. */
+  /**
+   * 처리 확인 없이 오래 남은 사건을 이어받는다. 배달 횟수 상한은 끝없이 도는 사건을 막는 마지막 안전망이다. DB 일시 오류로는 넘기지 않도록 상한을 넉넉히 둔다 (기본
+   * 120번 ≈ 이어받기 30초 기준 약 1시간).
+   */
   private void reclaim(StreamOperations<String, Object, Object> ops) {
     PendingMessages pending =
         ops.pending(streamKey, GROUP, Range.unbounded(), batchSize, claimIdle);
@@ -234,7 +250,7 @@ public class RedisStreamViewEventConsumer {
     if (!toDrop.isEmpty()) {
       done(ops, toDrop);
       droppedRetries.increment(toDrop.size());
-      log.warn("{}번 넘게 배달돼도 처리되지 않은 조회 사건 {}건을 넘김", maxDeliveries, toDrop.size());
+      log.warn("{}번 배달돼도 처리되지 않은 조회 사건 {}건을 넘김", maxDeliveries, toDrop.size());
     }
     if (!toClaim.isEmpty()) {
       List<MapRecord<String, Object, Object>> claimed =
@@ -249,7 +265,8 @@ public class RedisStreamViewEventConsumer {
     }
   }
 
-  private void process(
+  /** 사건을 (날짜, 작품)별로 합쳐 반영한다. DB가 일시적으로 실패하면 false를 돌려주고 사건은 처리 확인 없이 남긴다 (다음 주기에 이어받기로 다시 시도). */
+  private boolean process(
       StreamOperations<String, Object, Object> ops,
       List<MapRecord<String, Object, Object>> records) {
     Map<DailyViewKey, Long> counts = new HashMap<>();
@@ -278,7 +295,7 @@ public class RedisStreamViewEventConsumer {
       log.warn("읽을 수 없는 조회 사건 {}건을 넘김", invalid.size());
     }
     if (counts.isEmpty()) {
-      return;
+      return true;
     }
     List<RecordId> applied = new ArrayList<>();
     List<DailyViewKey> appliedKeys = new ArrayList<>();
@@ -286,22 +303,38 @@ public class RedisStreamViewEventConsumer {
       viewCountService.addAll(counts);
       appliedKeys.addAll(counts.keySet());
     } catch (RuntimeException e) {
-      // 한 작품 때문에 묶음 전체가 실패하지 않게 (날짜, 작품)마다 따로 다시 시도한다. 실패한 것은 처리 확인하지 않고 남겨 이어받기로 다시 시도한다
-      if (warnThrottle.tryAcquire()) {
-        log.warn("조회수 묶음 반영 실패, 작품별로 다시 시도: {}", e.toString());
+      if (!isPermanent(e)) {
+        // 연결 실패·락 시간 초과처럼 DB 쪽 일시 오류. 하나씩 다시 시도하면 같은 풀에 부담만 더하므로 그대로 남긴다
+        if (warnThrottle.tryAcquire()) {
+          log.warn("조회수 묶음 반영 실패(일시 오류), 다음 주기에 다시 시도: {}", e.toString());
+        }
+        return false;
       }
-      counts.forEach((key, n) -> {
+      // 한 작품의 영구 오류(없는 작품 등) 때문에 묶음 전체가 막히지 않게 (날짜, 작품)마다 따로 다시 시도한다
+      List<RecordId> permanent = new ArrayList<>();
+      for (Map.Entry<DailyViewKey, Long> entry : counts.entrySet()) {
+        DailyViewKey key = entry.getKey();
         try {
-          viewCountService.add(key.date(), key.webtoonId(), n);
+          viewCountService.add(key.date(), key.webtoonId(), entry.getValue());
           appliedKeys.add(key);
         } catch (RuntimeException each) {
-          log.warn("조회수 반영 실패 {}: {}", key, each.toString());
+          if (!isPermanent(each)) {
+            log.warn("조회수 반영 실패(일시 오류) {}: {}", key, each.toString());
+            continue;
+          }
+          // 다시 해도 같은 결과인 오류만 넘긴다
+          permanent.addAll(idsByKey.get(key));
+          log.warn("조회수 반영 불가 {}건 넘김 {}: {}", idsByKey.get(key).size(), key, each.toString());
         }
-      });
+      }
+      if (!permanent.isEmpty()) {
+        done(ops, permanent);
+        droppedPermanent.increment(permanent.size());
+      }
     }
     appliedKeys.forEach(key -> applied.addAll(idsByKey.get(key)));
     if (applied.isEmpty()) {
-      return;
+      return true;
     }
     // 지표는 DB에 커밋된 시점에 센다. 뒤의 처리 확인·지우기가 실패해도 반영은 끝났다
     consumed.increment(applied.size());
@@ -311,6 +344,12 @@ public class RedisStreamViewEventConsumer {
       occurredByKey.get(key).forEach(t -> reflectDelay.record(Duration.between(t, now)));
     }
     done(ops, applied);
+    return true;
+  }
+
+  /** 다시 시도해도 같은 결과인 오류: 없는 작품(외래 키 위반) 같은 데이터 오류. 그 밖(연결 실패, 락 시간 초과, 데드락)은 일시 오류로 본다. */
+  private static boolean isPermanent(RuntimeException e) {
+    return e instanceof DataIntegrityViolationException;
   }
 
   /** 처리 확인하고 바로 지운다. 그날 합계는 DB가 들고 있으므로 스트림에는 아직 처리 안 된 사건만 둔다. */

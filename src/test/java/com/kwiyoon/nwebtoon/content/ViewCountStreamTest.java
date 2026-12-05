@@ -234,9 +234,9 @@ class ViewCountStreamTest {
   }
 
   @Test
-  @DisplayName("[#21-AC7] 반영할 수 없는 사건은 3번 배달된 뒤 넘기고 건수를 남긴다. 같은 묶음의 다른 작품은 반영된다")
+  @DisplayName("[#21-AC7] 없는 작품처럼 다시 해도 안 되는 사건과 읽을 수 없는 사건은 바로 넘기고 건수를 남긴다. 같은 묶음의 다른 작품은 반영된다")
   void dropsPoisonAfterMaxDeliveries() throws Exception {
-    double before = dropped("retries") + dropped("invalid");
+    double before = dropped("permanent") + dropped("invalid");
     redis
         .opsForStream()
         .add(StreamRecords.newRecord().in(STREAM).ofMap(event(LocalDateTime.now(clock), 999_999)));
@@ -247,7 +247,7 @@ class ViewCountStreamTest {
 
     await(() -> todayViews(101) == 1, Duration.ofSeconds(5));
     await(() -> pending() == 0 && redis.opsForStream().size(STREAM) == 0, Duration.ofSeconds(15));
-    assertThat(dropped("retries") + dropped("invalid") - before).isEqualTo(2);
+    assertThat(dropped("permanent") + dropped("invalid") - before).isEqualTo(2);
   }
 
   @Test

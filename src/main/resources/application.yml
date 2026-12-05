@@ -67,8 +67,11 @@ nwebtoon:
       # 처리 확인 없이 이 시간이 지난 사건은 다른 소비자가 이어받는다
       claim-idle: 30s
       claim-interval: 10s
-      # 이만큼 배달돼도 처리되지 않으면 로그를 남기고 넘긴다
-      max-deliveries: 3
+      # 한 주기에 처리할 최대 묶음 수. 계속 몰려도 이어받기·정리가 미뤄지지 않게 묶음마다 확인한다
+      max-batches-per-tick: 10
+      # 이만큼 배달돼도 처리되지 않으면 로그를 남기고 넘기는 마지막 안전망 (약 1시간). 없는 작품처럼 다시 해도 안 되는 사건은 바로 넘기고,
+      # DB 일시 오류로 실패한 사건은 남겨 다시 시도한다
+      max-deliveries: 120
     fallback:
       # Redis로 보내지 못해 앱 메모리에 모은 조회수를 DB에 반영하는 간격
       flush-interval: 5s
