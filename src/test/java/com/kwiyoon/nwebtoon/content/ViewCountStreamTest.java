@@ -250,6 +250,53 @@ class ViewCountStreamTest {
     assertThat(dropped("retries") + dropped("invalid") - before).isEqualTo(2);
   }
 
+  @Test
+  @DisplayName("[#21-AC3] 처리 확인 뒤 지우기가 실패해 남은 사건은 주기적으로 잘라 낸다")
+  void trimsAcknowledgedLeftovers() throws Exception {
+    awaitGroup();
+    // 앱의 소비자보다 먼저 가져가 처리 확인만 하고 지우지 않은 상태를 만든다
+    redis.execute(
+        new SessionCallback<List<Object>>() {
+          @Override
+          @SuppressWarnings({"unchecked", "rawtypes"})
+          public List<Object> execute(RedisOperations ops) throws DataAccessException {
+            ops.multi();
+            ops.opsForStream()
+                .add(
+                    StreamRecords.newRecord()
+                        .in(STREAM)
+                        .ofMap(event(LocalDateTime.now(clock), 101)));
+            ops.opsForStream()
+                .read(
+                    Consumer.from(GROUP, "acked-consumer"),
+                    StreamReadOptions.empty().count(10),
+                    StreamOffset.create(STREAM, ReadOffset.lastConsumed()));
+            return ops.exec();
+          }
+        });
+    var pendingIds =
+        redis
+            .opsForStream()
+            .pending(STREAM, Consumer.from(GROUP, "acked-consumer"), Range.unbounded(), 10);
+    pendingIds.forEach(m -> redis.opsForStream().acknowledge(STREAM, GROUP, m.getId()));
+    assertThat(redis.opsForStream().size(STREAM)).isEqualTo(1);
+
+    await(() -> redis.opsForStream().size(STREAM) == 0, Duration.ofSeconds(5));
+  }
+
+  private void awaitGroup() throws Exception {
+    await(
+        () -> {
+          try {
+            return redis.opsForStream().groups(STREAM).stream()
+                .anyMatch(g -> g.groupName().equals(GROUP));
+          } catch (RuntimeException e) {
+            return false;
+          }
+        },
+        Duration.ofSeconds(5));
+  }
+
   private double dropped(String reason) {
     var c = meters.find("view.count.dropped").tag("reason", reason).counter();
     return c == null ? 0 : c.count();

@@ -61,6 +61,35 @@ public class RedisStreamViewEventConsumer {
 
   private static final String GROUP = "view-count";
 
+  /**
+   * 처리 확인은 됐는데 지우기가 실패해(Redis 시간 초과 등) 남은 사건을 잘라 낸다. 아직 처리 중인 사건 중 가장 오래된 것, 없으면 그룹이 마지막으로 나눠 준 사건의
+   * 바로 다음보다 앞은 모두 처리가 끝난 사건이다.
+   */
+  private static final DefaultRedisScript<Long> TRIM_PROCESSED =
+      new DefaultRedisScript<>(
+          """
+          local p = redis.call('XPENDING', KEYS[1], ARGV[1])
+          local cut = nil
+          if p[1] > 0 then
+            cut = p[2]
+          else
+            for _, g in ipairs(redis.call('XINFO', 'GROUPS', KEYS[1])) do
+              local name, last = nil, nil
+              for i = 1, #g, 2 do
+                if g[i] == 'name' then name = g[i + 1] end
+                if g[i] == 'last-delivered-id' then last = g[i + 1] end
+              end
+              if name == ARGV[1] and last ~= '0-0' then
+                local ms, seq = string.match(last, '(%d+)-(%d+)')
+                cut = ms .. '-' .. (tonumber(seq) + 1)
+              end
+            end
+          end
+          if cut == nil then return 0 end
+          return redis.call('XTRIM', KEYS[1], 'MINID', cut)
+          """,
+          Long.class);
+
   // MEMORY USAGE는 Spring Data Redis에 전용 메서드가 없어 스크립트로 부른다 (키가 없으면 0)
   private static final DefaultRedisScript<Long> MEMORY_USAGE =
       new DefaultRedisScript<>("return redis.call('MEMORY', 'USAGE', KEYS[1]) or 0", Long.class);
@@ -146,6 +175,7 @@ public class RedisStreamViewEventConsumer {
       if (System.nanoTime() - lastClaimNanos >= claimInterval.toNanos()) {
         lastClaimNanos = System.nanoTime();
         reclaim(ops);
+        trimProcessed();
         observeStream(ops);
       }
 
@@ -273,13 +303,14 @@ public class RedisStreamViewEventConsumer {
     if (applied.isEmpty()) {
       return;
     }
-    done(ops, applied);
+    // 지표는 DB에 커밋된 시점에 센다. 뒤의 처리 확인·지우기가 실패해도 반영은 끝났다
     consumed.increment(applied.size());
     // 반영 지연 = 조회가 일어난 시각부터 DB에 커밋될 때까지
     var now = clock.instant();
     for (DailyViewKey key : appliedKeys) {
       occurredByKey.get(key).forEach(t -> reflectDelay.record(Duration.between(t, now)));
     }
+    done(ops, applied);
   }
 
   /** 처리 확인하고 바로 지운다. 그날 합계는 DB가 들고 있으므로 스트림에는 아직 처리 안 된 사건만 둔다. */
@@ -287,6 +318,16 @@ public class RedisStreamViewEventConsumer {
     RecordId[] array = ids.toArray(RecordId[]::new);
     ops.acknowledge(streamKey, GROUP, array);
     ops.delete(streamKey, array);
+  }
+
+  private void trimProcessed() {
+    try {
+      redis.execute(TRIM_PROCESSED, List.of(streamKey), GROUP);
+    } catch (RuntimeException e) {
+      if (warnThrottle.tryAcquire()) {
+        log.warn("처리가 끝난 조회 사건을 잘라 내지 못함: {}", e.toString());
+      }
+    }
   }
 
   /** 지표용으로 스트림 길이와 메모리를 잰다. 실패해도 사건 받기는 계속한다. */
