@@ -54,10 +54,12 @@ nwebtoon:
       # 조회수를 Redis Streams로 보내 묶어 반영한다. 끄면 회차 보기 요청 안에서 바로 DB에 +1 (전후 비교용)
       enabled: ${NWEBTOON_VIEW_COUNT_STREAM_ENABLED:true}
       key: episode-viewed
-      # DB가 멈춰 처리 못 한 사건이 쌓일 때 Redis 메모리를 지키는 상한. 넘치면 오래된 것부터 잘린다
+      # DB가 멈춰 처리 못 한 사건이 쌓일 때 Redis 메모리를 지키는 상한. 닿으면 새 사건은 스트림에 붙이지 않고 앱 메모리를 거쳐 DB로 간다
       max-length: ${NWEBTOON_VIEW_COUNT_STREAM_MAX_LENGTH:500000}
       # Redis로 보낼 사건을 잠시 담는 대기열. 차면 앱 메모리로 돌린다
-      send-queue-size: 10000
+      send-queue-size: 1000
+      # 대기열에서 이보다 오래 기다린 사건은 Redis를 건너뛰고 앱 메모리로 돌린다 (Redis가 느리기만 할 때 지연이 줄줄이 쌓이지 않게)
+      max-queue-wait: 1s
     consumer:
       # 이 간격마다 쌓인 사건을 묶어 가져가 커밋 한 번으로 반영한다
       interval: 1s
