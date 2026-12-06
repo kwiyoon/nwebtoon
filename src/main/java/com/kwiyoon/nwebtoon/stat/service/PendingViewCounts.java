@@ -37,7 +37,7 @@ public class PendingViewCounts {
   public PendingViewCounts(
       ViewCountService viewCountService,
       MeterRegistry registry,
-      @Value("${nwebtoon.view-count.fallback.flush-interval:5s}") Duration flushInterval) {
+      @Value("${nwebtoon.view-count.fallback.flush-interval:1s}") Duration flushInterval) {
     this.viewCountService = viewCountService;
     this.flushInterval = flushInterval;
     this.flushed = Counter.builder("view.count.fallback.flushed").register(registry);

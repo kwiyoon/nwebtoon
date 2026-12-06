@@ -73,8 +73,8 @@ nwebtoon:
       # DB 일시 오류로 실패한 사건은 남겨 다시 시도한다
       max-deliveries: 120
     fallback:
-      # Redis로 보내지 못해 앱 메모리에 모은 조회수를 DB에 반영하는 간격
-      flush-interval: 5s
+      # Redis로 보내지 못해 앱 메모리에 모은 조회수를 DB에 반영하는 간격 (비어 있으면 DB에 가지 않음)
+      flush-interval: 1s
     # 다음 날 조회수 행을 미리 만드는 시각
     prepare-rows-at: "04:00"
 

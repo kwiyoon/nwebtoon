@@ -21,8 +21,10 @@ import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.data.redis.connection.stream.StreamRecords;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
@@ -51,26 +53,6 @@ public class RedisStreamEpisodeViewedPublisher implements EpisodeViewedPublisher
   static final String FIELD_EVENT_TYPE = "eventType";
   static final String FIELD_OCCURRED_AT = "occurredAt";
   static final String FIELD_WEBTOON_ID = "webtoonId";
-
-  /**
-   * 묶음을 한 번에 붙인다. 스트림 길이를 확인하고 상한까지만 붙여, 붙인 개수를 돌려준다 (나머지는 앱 메모리로). 확인과 붙이기를 한 번에 해 여러 서버가 동시에 상한을
-   * 넘지 않는다. ARGV[1]은 상한, 그 뒤로 사건마다 칸 이름·값 8개
-   */
-  private static final DefaultRedisScript<Long> ADD_BATCH_IF_ROOM =
-      new DefaultRedisScript<>(
-          """
-          local room = tonumber(ARGV[1]) - redis.call('XLEN', KEYS[1])
-          local n = 0
-          local i = 2
-          while i <= #ARGV and n < room do
-            redis.call('XADD', KEYS[1], '*', ARGV[i], ARGV[i + 1], ARGV[i + 2], ARGV[i + 3],
-                ARGV[i + 4], ARGV[i + 5], ARGV[i + 6], ARGV[i + 7])
-            n = n + 1
-            i = i + 8
-          end
-          return n
-          """,
-          Long.class);
 
   /** 한 번에 붙이는 최대 사건 수 */
   static final int MAX_BATCH = 200;
@@ -131,7 +113,7 @@ public class RedisStreamEpisodeViewedPublisher implements EpisodeViewedPublisher
     }
   }
 
-  /** 쌓인 사건을 최대 200건씩 꺼내 Redis 왕복 한 번으로 붙인다. 한 건씩 보내면 몰릴 때 보내기 스레드가 처리량 한계에 걸린다 */
+  /** 쌓인 사건을 최대 200건씩 꺼내 파이프라인으로 한 번에 붙인다. 한 건씩 보내면 몰릴 때 보내기 스레드가 처리량 한계에 걸린다 */
   private void sendLoop() {
     List<EpisodeViewed> batch = new ArrayList<>(MAX_BATCH);
     while (running || !queue.isEmpty()) {
@@ -170,8 +152,27 @@ public class RedisStreamEpisodeViewedPublisher implements EpisodeViewedPublisher
     }
     int added;
     try {
-      Long result = redis.execute(ADD_BATCH_IF_ROOM, List.of(streamKey), (Object[]) addArgs(fresh));
-      added = result == null ? 0 : result.intValue();
+      // 상한을 묶음마다 한 번 확인하고, 남은 자리만큼 파이프라인으로 한 번에 붙인다. Lua 스크립트로 확인과 붙이기를 묶으면 스크립트가 도는 동안
+      // Redis가 다른 명령(캐시 읽기)을 받지 못해 몰릴 때 시간 초과가 크게 늘었다. 서버가 여러 대면 상한을 서버 수 × 묶음 크기만큼 넘을 수 있지만
+      // 상한(50만)에 비해 작다
+      Long length = redis.opsForStream().size(streamKey);
+      long room = maxLength - (length == null ? 0 : length);
+      added = (int) Math.max(0, Math.min(room, fresh.size()));
+      if (added > 0) {
+        List<EpisodeViewed> toAdd = fresh.subList(0, added);
+        redis.executePipelined(
+            new SessionCallback<Object>() {
+              @Override
+              @SuppressWarnings({"unchecked", "rawtypes"})
+              public Object execute(RedisOperations ops) {
+                for (EpisodeViewed event : toAdd) {
+                  ops.opsForStream()
+                      .add(StreamRecords.newRecord().in(streamKey).ofMap(toFields(event)));
+                }
+                return null;
+              }
+            });
+      }
     } catch (RuntimeException e) {
       fresh.forEach(event -> toFallback(event, e, fellBack));
       return;
@@ -191,19 +192,6 @@ public class RedisStreamEpisodeViewedPublisher implements EpisodeViewedPublisher
           "조회 사건을 Redis에 붙이지 않고 앱 메모리에 모음: {}",
           cause != null ? cause.toString() : reason.getId().getTag("result"));
     }
-  }
-
-  private String[] addArgs(List<EpisodeViewed> events) {
-    List<String> args = new ArrayList<>(1 + events.size() * 8);
-    args.add(Long.toString(maxLength));
-    for (EpisodeViewed event : events) {
-      toFields(event)
-          .forEach((k, v) -> {
-            args.add(k);
-            args.add(v);
-          });
-    }
-    return args.toArray(String[]::new);
   }
 
   /** 스트림에 붙일 칸. 받는 쪽은 자기 DTO로 이 칸을 읽는다 */
