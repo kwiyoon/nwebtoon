@@ -29,8 +29,9 @@ services:
       - redis-server
       - --maxmemory
       - 256mb
+      # 메모리가 차면 만료 시간이 있는 키(캐시)만 지운다. 만료 시간이 없는 조회 사건 스트림은 지우지 않는다
       - --maxmemory-policy
-      - allkeys-lru
+      - volatile-lru
       - --save
       - ""
       - --appendonly
@@ -82,6 +83,8 @@ services:
       NWEBTOON_CACHE_ENABLED: ${NWEBTOON_CACHE_ENABLED:-true}
       # 캐시 만료 시간 흔들림(지터) 스위치. 켠 것과 끈 것을 비교 측정할 때 쓴다
       NWEBTOON_CACHE_TTL_JITTER_ENABLED: ${NWEBTOON_CACHE_TTL_JITTER_ENABLED:-true}
+      # 조회수를 Redis Streams로 보내 묶어 반영하는 스위치. 끄면 요청 안에서 바로 DB에 +1 (전후 비교용)
+      NWEBTOON_VIEW_COUNT_STREAM_ENABLED: ${NWEBTOON_VIEW_COUNT_STREAM_ENABLED:-true}
     ports:
       - "8080:8080"
     depends_on:

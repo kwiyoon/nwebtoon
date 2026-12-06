@@ -7,11 +7,13 @@ import com.kwiyoon.nwebtoon.content.dto.EpisodeViewResponse;
 import com.kwiyoon.nwebtoon.content.dto.WebtoonDetailResponse;
 import com.kwiyoon.nwebtoon.content.dto.WebtoonListResponse;
 import com.kwiyoon.nwebtoon.content.dto.WebtoonRankingResponse;
+import com.kwiyoon.nwebtoon.content.event.EpisodeViewed;
+import com.kwiyoon.nwebtoon.content.event.EpisodeViewedPublisher;
 import com.kwiyoon.nwebtoon.content.service.EpisodeOrder;
 import com.kwiyoon.nwebtoon.content.service.EpisodeQueryService;
 import com.kwiyoon.nwebtoon.content.service.WebtoonQueryService;
 import com.kwiyoon.nwebtoon.content.service.WebtoonSort;
-import com.kwiyoon.nwebtoon.stat.service.ViewCountService;
+import java.time.Clock;
 import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -28,7 +30,8 @@ public class WebtoonController {
 
   private final WebtoonQueryService webtoonQueryService;
   private final EpisodeQueryService episodeQueryService;
-  private final ViewCountService viewCountService;
+  private final EpisodeViewedPublisher episodeViewedPublisher;
+  private final Clock clock;
 
   @GetMapping
   public WebtoonListResponse list(
@@ -51,9 +54,8 @@ public class WebtoonController {
       @CurrentUserId Long userId, @PathVariable Long webtoonId, @PathVariable int episodeNo) {
     EpisodeViewResponse response = episodeQueryService.view(webtoonId, episodeNo, userId);
     // 회차 보기가 성공(200)했을 때만 센다. 403·404는 위에서 예외로 끝나 여기까지 오지 않는다.
-    // 회차 보기 트랜잭션이 끝난 뒤 따로 쓰므로 커넥션을 동시에 두 개 잡지 않는다.
-    // 동기 저장이라 조회수 쓰기가 실패하면 회차 보기도 실패한다
-    viewCountService.increase(webtoonId);
+    // 조회수는 DB에 바로 쓰지 않고 사건만 내보낸다. 보내기를 기다리지 않고, 보내지 못해도 회차 보기는 성공한다
+    episodeViewedPublisher.publish(EpisodeViewed.of(webtoonId, clock));
     return response;
   }
 

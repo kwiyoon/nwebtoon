@@ -43,6 +43,7 @@ class ViewCountAndRankingTest {
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired Clock clock;
+  @Autowired com.kwiyoon.nwebtoon.stat.service.DailyViewRowPreparer preparer;
 
   @AfterEach
   void tearDown() {
@@ -153,5 +154,33 @@ class ViewCountAndRankingTest {
     mvc.perform(get("/api/v1/webtoons/rankings?date=2027-03-01").header("X-User-Id", 2001))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.items", hasSize(0)));
+  }
+
+  @Test
+  @DisplayName("[#21-AC5] 그날 모든 작품의 행을 0으로 미리 만들고, 여러 번 만들어도 중복되지 않는다")
+  void prepareRowsIsIdempotent() {
+    preparer.prepare(PAST);
+    preparer.prepare(PAST);
+
+    Long webtoons = jdbc.queryForObject("SELECT COUNT(*) FROM webtoons", Long.class);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM daily_webtoon_views WHERE view_date = ? AND view_count = 0",
+                Long.class,
+                PAST))
+        .isEqualTo(webtoons);
+  }
+
+  @Test
+  @DisplayName("[#21-AC6] 미리 만든 0 행은 랭킹에 나오지 않는다")
+  void rankingSkipsZeroRows() throws Exception {
+    preparer.prepare(PAST);
+    jdbc.update(
+        "UPDATE daily_webtoon_views SET view_count = 5 WHERE view_date = ? AND webtoon_id = 101",
+        PAST);
+    mvc.perform(get("/api/v1/webtoons/rankings?date=2027-02-01").header("X-User-Id", 2001))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].webtoonId").value(101));
   }
 }

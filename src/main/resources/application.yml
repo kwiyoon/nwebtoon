@@ -12,6 +12,17 @@ spring:
       # Redis가 죽었을 때 요청이 오래 붙잡히지 않도록 짧게 끊고 DB로 대신 답한다
       timeout: 100ms
       connect-timeout: 200ms
+      lettuce:
+        # 일반 명령(캐시, 소비자)은 공유 연결 하나를 쓰고, 파이프라인(조회 사건 묶음 보내기)만 이 풀에서 연결을 빌려 쓴다.
+        # 풀이 없으면 파이프라인마다 연결을 새로 열고 닫아 몰릴 때 연결 실패가 났다
+        pool:
+          enabled: true
+          # 파이프라인을 쓰는 건 서버당 보내기 스레드 하나라 동시에 1개면 되고, 여유를 둔다
+          max-active: 4
+          max-idle: 4
+          min-idle: 1
+          # 못 빌리면 오래 기다리지 않고 실패해 앱 메모리로 돌린다 (기본값은 무한 대기)
+          max-wait: 100ms
   jpa:
     # 요청이 끝날 때까지 DB 연결을 쥐고 있지 않는다 (캐시 조회는 DB 트랜잭션 밖에서 한다)
     open-in-view: false
@@ -49,6 +60,34 @@ nwebtoon:
       top-webtoons: ${NWEBTOON_CACHE_WARMUP_TOP_WEBTOONS:20}
       # 미리 채우기 실행 간격. 공개 임박 키는 매번 다시 읽어 만료 시간을 새로 준다
       interval: ${NWEBTOON_CACHE_WARMUP_INTERVAL:10s}
+  view-count:
+    stream:
+      # 조회수를 Redis Streams로 보내 묶어 반영한다. 끄면 회차 보기 요청 안에서 바로 DB에 +1 (전후 비교용)
+      enabled: ${NWEBTOON_VIEW_COUNT_STREAM_ENABLED:true}
+      key: episode-viewed
+      # DB가 멈춰 처리 못 한 사건이 쌓일 때 Redis 메모리를 지키는 상한. 닿으면 새 사건은 스트림에 붙이지 않고 앱 메모리를 거쳐 DB로 간다
+      max-length: ${NWEBTOON_VIEW_COUNT_STREAM_MAX_LENGTH:500000}
+      # Redis로 보낼 사건을 잠시 담는 대기열. 차면 앱 메모리로 돌린다
+      send-queue-size: 1000
+      # 대기열에서 이보다 오래 기다린 사건은 Redis를 건너뛰고 앱 메모리로 돌린다 (Redis가 느리기만 할 때 지연이 줄줄이 쌓이지 않게)
+      max-queue-wait: 1s
+    consumer:
+      # 이 간격마다 쌓인 사건을 묶어 가져가 커밋 한 번으로 반영한다
+      interval: 1s
+      batch-size: 1000
+      # 처리 확인 없이 이 시간이 지난 사건은 다른 소비자가 이어받는다
+      claim-idle: 30s
+      claim-interval: 10s
+      # 한 주기에 처리할 최대 묶음 수. 계속 몰려도 이어받기·정리가 미뤄지지 않게 묶음마다 확인한다
+      max-batches-per-tick: 10
+      # 이만큼 배달돼도 처리되지 않으면 로그를 남기고 넘기는 마지막 안전망 (약 1시간). 없는 작품처럼 다시 해도 안 되는 사건은 바로 넘기고,
+      # DB 일시 오류로 실패한 사건은 남겨 다시 시도한다
+      max-deliveries: 120
+    fallback:
+      # Redis로 보내지 못해 앱 메모리에 모은 조회수를 DB에 반영하는 간격 (비어 있으면 DB에 가지 않음)
+      flush-interval: 1s
+    # 다음 날 조회수 행을 미리 만드는 시각
+    prepare-rows-at: "04:00"
 
 management:
   health:
@@ -67,6 +106,7 @@ management:
       percentiles-histogram:
         http.server.requests: true
         notification.delivery.delay: true
+        view.count.reflect.delay: true
 
 server:
   tomcat:

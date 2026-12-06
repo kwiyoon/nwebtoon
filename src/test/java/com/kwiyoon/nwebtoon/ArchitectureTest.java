@@ -49,6 +49,19 @@ class ArchitectureTest {
           .because("[#14-AC8] stat은 작품 번호로만 조회수를 다루고, 작품 정보는 content가 붙인다");
 
   @ArchTest
+  static final ArchRule requestAndServiceDoNotKnowMessaging =
+      noClasses()
+          .that()
+          .resideInAnyPackage("..controller..", "..service..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAnyPackage(
+              ROOT + ".content.messaging..",
+              ROOT + ".stat.messaging..",
+              "org.springframework.data.redis.connection.stream..")
+          .because("[#21-AC8] 회차 보기와 조회수 집계는 포트만 알고 메시징 기술(Redis Streams)은 어댑터만 안다");
+
+  @ArchTest
   static final ArchRule entitiesResideInDomain =
       classes()
           .that()

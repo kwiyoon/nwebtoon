@@ -13,6 +13,9 @@ public interface WebtoonRepository extends JpaRepository<Webtoon, Long> {
 
   List<Webtoon> findByWeekday(Weekday weekday);
 
+  @Query("select w.id from Webtoon w order by w.id")
+  List<Long> findAllIds();
+
   /** 관심 등록자 수만 기본 키로 읽는다. 작품이 없으면 null. */
   @Query("select w.subscriberCount from Webtoon w where w.id = :id")
   Long findSubscriberCount(Long id);
