@@ -209,6 +209,35 @@ class ViewCountConsumerEdgeTest {
   }
 
   @Test
+  @DisplayName("[#21-AC7] 죽은 소비자가 남긴 사건이 많아도 한 번에 여러 묶음씩 이어받아 빨리 반영한다")
+  void claimsManyPendingQuickly() throws Exception {
+    add(102);
+    awaitGroup();
+    await(() -> todayViews(102) == 1, Duration.ofSeconds(5));
+    // 죽은 소비자가 사건 200건을 받아 간 채 멈춘 상태 (묶음 5건이라 한 번에 한 묶음씩이면 이어받기 40번, 약 12초)
+    redis.execute(
+        new SessionCallback<List<Object>>() {
+          @Override
+          @SuppressWarnings({"unchecked", "rawtypes"})
+          public List<Object> execute(RedisOperations ops) throws DataAccessException {
+            ops.multi();
+            for (int i = 0; i < 200; i++) {
+              ops.opsForStream().add(StreamRecords.newRecord().in(STREAM).ofMap(event(101)));
+            }
+            ops.opsForStream()
+                .read(
+                    Consumer.from(GROUP, "dead-consumer"),
+                    StreamReadOptions.empty().count(500),
+                    StreamOffset.create(STREAM, ReadOffset.lastConsumed()));
+            return ops.exec();
+          }
+        });
+
+    // 유휴 1초 + 이어받기 간격 0.3초 안팎에 대부분을 이어받아야 한다
+    await(() -> todayViews(101) == 200, Duration.ofSeconds(5));
+  }
+
+  @Test
   @DisplayName("[#21-AC7] DB 일시 오류로 실패한 사건은 넘기지 않고 남겨 두었다가 회복되면 반영한다. 하나씩 다시 시도하지 않는다")
   void transientDbErrorIsRetriedNotDropped() throws Exception {
     double droppedBefore =

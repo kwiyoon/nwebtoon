@@ -182,7 +182,10 @@ public class RedisStreamViewEventConsumer {
       // 쌓인 게 많으면 1,000건씩 끊어 처리한다. 사건이 쉬지 않고 들어와도 이어받기·정리가 굶지 않게 묶음마다 확인하고,
       // 한 주기에 처리할 묶음 수에 상한을 둔다
       for (int i = 0; i < maxBatchesPerTick; i++) {
-        maintainIfDue(ops);
+        if (!maintainIfDue(ops)) {
+          // 이어받은 사건 반영이 DB 일시 오류로 실패했다. 새 사건까지 읽어 같은 풀을 다시 두드리지 않는다
+          break;
+        }
         List<MapRecord<String, Object, Object>> records =
             ops.read(
                 Consumer.from(GROUP, consumerName),
@@ -206,14 +209,15 @@ public class RedisStreamViewEventConsumer {
   }
 
   /** 이어받기·정리·지표 재기는 주기마다 한 번. 새 사건 읽기 루프 안에서도 확인해 계속 몰려도 미뤄지지 않는다. */
-  private void maintainIfDue(StreamOperations<String, Object, Object> ops) {
+  private boolean maintainIfDue(StreamOperations<String, Object, Object> ops) {
     if (System.nanoTime() - lastClaimNanos < claimInterval.toNanos()) {
-      return;
+      return true;
     }
     lastClaimNanos = System.nanoTime();
-    reclaim(ops);
+    boolean ok = reclaim(ops);
     trimProcessed();
     observeStream(ops);
+    return ok;
   }
 
   private void ensureGroup() {
@@ -239,30 +243,41 @@ public class RedisStreamViewEventConsumer {
    * 처리 확인 없이 오래 남은 사건을 이어받는다. 배달 횟수 상한은 끝없이 도는 사건을 막는 마지막 안전망이다. DB 일시 오류로는 넘기지 않도록 상한을 넉넉히 둔다 (기본
    * 120번 ≈ 이어받기 30초 기준 약 1시간).
    */
-  private void reclaim(StreamOperations<String, Object, Object> ops) {
-    PendingMessages pending =
-        ops.pending(streamKey, GROUP, Range.unbounded(), batchSize, claimIdle);
-    List<RecordId> toClaim = new ArrayList<>();
-    List<RecordId> toDrop = new ArrayList<>();
-    for (PendingMessage m : pending) {
-      (m.getTotalDeliveryCount() >= maxDeliveries ? toDrop : toClaim).add(m.getId());
-    }
-    if (!toDrop.isEmpty()) {
-      done(ops, toDrop);
-      droppedRetries.increment(toDrop.size());
-      log.warn("{}번 배달돼도 처리되지 않은 조회 사건 {}건을 넘김", maxDeliveries, toDrop.size());
-    }
-    if (!toClaim.isEmpty()) {
-      List<MapRecord<String, Object, Object>> claimed =
-          ops.claim(
-              streamKey,
-              GROUP,
-              consumerName,
-              XClaimOptions.minIdle(claimIdle).ids(toClaim.toArray(RecordId[]::new)));
-      if (!claimed.isEmpty()) {
-        process(ops, claimed);
+  private boolean reclaim(StreamOperations<String, Object, Object> ops) {
+    // DB 장애 뒤처럼 밀린 사건이 많으면 한 번에 여러 묶음을 이어받는다 (10초에 1,000건씩이면 수천 건 회복에 1분을 넘김)
+    for (int i = 0; i < maxBatchesPerTick; i++) {
+      PendingMessages pending =
+          ops.pending(streamKey, GROUP, Range.unbounded(), batchSize, claimIdle);
+      if (pending.isEmpty()) {
+        return true;
+      }
+      List<RecordId> toClaim = new ArrayList<>();
+      List<RecordId> toDrop = new ArrayList<>();
+      for (PendingMessage m : pending) {
+        (m.getTotalDeliveryCount() >= maxDeliveries ? toDrop : toClaim).add(m.getId());
+      }
+      if (!toDrop.isEmpty()) {
+        done(ops, toDrop);
+        droppedRetries.increment(toDrop.size());
+        log.warn("{}번 배달돼도 처리되지 않은 조회 사건 {}건을 넘김", maxDeliveries, toDrop.size());
+      }
+      if (!toClaim.isEmpty()) {
+        // 다른 서버가 먼저 가져간 사건은 유휴 시간이 초기화돼 여기서 빠진다
+        List<MapRecord<String, Object, Object>> claimed =
+            ops.claim(
+                streamKey,
+                GROUP,
+                consumerName,
+                XClaimOptions.minIdle(claimIdle).ids(toClaim.toArray(RecordId[]::new)));
+        if (!claimed.isEmpty() && !process(ops, claimed)) {
+          return false;
+        }
+      }
+      if (pending.size() < batchSize) {
+        return true;
       }
     }
+    return true;
   }
 
   /** 사건을 (날짜, 작품)별로 합쳐 반영한다. DB가 일시적으로 실패하면 false를 돌려주고 사건은 처리 확인 없이 남긴다 (다음 주기에 이어받기로 다시 시도). */
@@ -297,7 +312,6 @@ public class RedisStreamViewEventConsumer {
     if (counts.isEmpty()) {
       return true;
     }
-    List<RecordId> applied = new ArrayList<>();
     List<DailyViewKey> appliedKeys = new ArrayList<>();
     try {
       viewCountService.addAll(counts);
@@ -312,6 +326,7 @@ public class RedisStreamViewEventConsumer {
       }
       // 한 작품의 영구 오류(없는 작품 등) 때문에 묶음 전체가 막히지 않게 (날짜, 작품)마다 따로 다시 시도한다
       List<RecordId> permanent = new ArrayList<>();
+      boolean transientFailure = false;
       for (Map.Entry<DailyViewKey, Long> entry : counts.entrySet()) {
         DailyViewKey key = entry.getKey();
         try {
@@ -319,8 +334,10 @@ public class RedisStreamViewEventConsumer {
           appliedKeys.add(key);
         } catch (RuntimeException each) {
           if (!isPermanent(each)) {
+            // 첫 일시 오류에서 멈춘다. 남은 작품은 처리 확인하지 않고 다음 주기에 다시 한다
             log.warn("조회수 반영 실패(일시 오류) {}: {}", key, each.toString());
-            continue;
+            transientFailure = true;
+            break;
           }
           // 다시 해도 같은 결과인 오류만 넘긴다
           permanent.addAll(idsByKey.get(key));
@@ -331,12 +348,26 @@ public class RedisStreamViewEventConsumer {
         done(ops, permanent);
         droppedPermanent.increment(permanent.size());
       }
+      if (transientFailure) {
+        ack(ops, appliedKeys, idsByKey, occurredByKey);
+        return false;
+      }
     }
+    ack(ops, appliedKeys, idsByKey, occurredByKey);
+    return true;
+  }
+
+  /** DB에 커밋된 (날짜, 작품)의 사건만 처리 확인하고 지운다. 지표는 커밋 시점 기준으로 센다 */
+  private void ack(
+      StreamOperations<String, Object, Object> ops,
+      List<DailyViewKey> appliedKeys,
+      Map<DailyViewKey, List<RecordId>> idsByKey,
+      Map<DailyViewKey, List<Instant>> occurredByKey) {
+    List<RecordId> applied = new ArrayList<>();
     appliedKeys.forEach(key -> applied.addAll(idsByKey.get(key)));
     if (applied.isEmpty()) {
-      return true;
+      return;
     }
-    // 지표는 DB에 커밋된 시점에 센다. 뒤의 처리 확인·지우기가 실패해도 반영은 끝났다
     consumed.increment(applied.size());
     // 반영 지연 = 조회가 일어난 시각부터 DB에 커밋될 때까지
     var now = clock.instant();
@@ -344,7 +375,6 @@ public class RedisStreamViewEventConsumer {
       occurredByKey.get(key).forEach(t -> reflectDelay.record(Duration.between(t, now)));
     }
     done(ops, applied);
-    return true;
   }
 
   /** 다시 시도해도 같은 결과인 오류: 없는 작품(외래 키 위반) 같은 데이터 오류. 그 밖(연결 실패, 락 시간 초과, 데드락)은 일시 오류로 본다. */
