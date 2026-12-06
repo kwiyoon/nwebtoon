@@ -83,8 +83,18 @@ public class PendingViewCounts {
   }
 
   @PreDestroy
-  void stop() {
-    executor.shutdownNow();
+  void stop() throws InterruptedException {
+    // 진행 중인 반영이 끝나길(실패하면 되돌려 놓길) 기다린 뒤 마지막으로 반영한다. 기다리지 않으면 이미 꺼내 간 묶음이 마지막 반영에서 빠진다
+    executor.shutdown();
+    if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+      executor.shutdownNow();
+    }
     flush();
+    if (!counts.isEmpty()) {
+      log.error(
+          "종료하며 DB에 반영하지 못한 조회수 {}칸, 합계 {}건을 잃음",
+          counts.size(),
+          counts.values().stream().mapToLong(Long::longValue).sum());
+    }
   }
 }

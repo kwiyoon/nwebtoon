@@ -181,10 +181,15 @@ public class RedisStreamViewEventConsumer {
       StreamOperations<String, Object, Object> ops = redis.opsForStream();
       // 쌓인 게 많으면 1,000건씩 끊어 처리한다. 사건이 쉬지 않고 들어와도 이어받기·정리가 굶지 않게 묶음마다 확인하고,
       // 한 주기에 처리할 묶음 수에 상한을 둔다
+      boolean maintained = false;
       for (int i = 0; i < maxBatchesPerTick; i++) {
-        if (!maintainIfDue(ops)) {
-          // 이어받은 사건 반영이 DB 일시 오류로 실패했다. 새 사건까지 읽어 같은 풀을 다시 두드리지 않는다
-          break;
+        // 이어받기는 한 주기에 한 번만 한다. DB가 느려 이어받기가 간격보다 오래 걸려도 같은 주기에 다시 시작하지 않아 주기당 처리량 상한을 지킨다
+        if (!maintained && maintenanceDue()) {
+          maintained = true;
+          if (!maintain(ops)) {
+            // 이어받은 사건 반영이 DB 일시 오류로 실패했다. 새 사건까지 읽어 같은 풀을 다시 두드리지 않는다
+            break;
+          }
         }
         List<MapRecord<String, Object, Object>> records =
             ops.read(
@@ -209,10 +214,11 @@ public class RedisStreamViewEventConsumer {
   }
 
   /** 이어받기·정리·지표 재기는 주기마다 한 번. 새 사건 읽기 루프 안에서도 확인해 계속 몰려도 미뤄지지 않는다. */
-  private boolean maintainIfDue(StreamOperations<String, Object, Object> ops) {
-    if (System.nanoTime() - lastClaimNanos < claimInterval.toNanos()) {
-      return true;
-    }
+  private boolean maintenanceDue() {
+    return System.nanoTime() - lastClaimNanos >= claimInterval.toNanos();
+  }
+
+  private boolean maintain(StreamOperations<String, Object, Object> ops) {
     lastClaimNanos = System.nanoTime();
     boolean ok = reclaim(ops);
     trimProcessed();
